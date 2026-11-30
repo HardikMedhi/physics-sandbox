@@ -1,124 +1,159 @@
-import { LIMITS, TABLE_THICKNESS } from '../core';
-import type { TransformMode } from '../render/selection';
-import type { ObjectId, SceneEditor } from '../sim/sceneEditor';
-import { type NumberField, type VectorField, h, numberField, panel, vectorField } from './dom';
+import { type BallSpec, LIMITS, type ShapeSpec, inclineAngleDeg } from '../core';
+import { FLOOR_ID, type SceneEditor, WORLD_ID } from '../sim/sceneEditor';
+import { type NumberField, type VectorField, h, numberField, vectorField } from './dom';
+import { KIND_ICON, icon } from './icons';
 
-export interface TransformModeApi {
-  get(): TransformMode;
-  set(mode: TransformMode): void;
-}
+const GRAVITY_PRESETS: [string, number][] = [['Earth', 9.81], ['Moon', 1.62], ['Mars', 3.71], ['Jupiter', 24.79], ['Zero-g', 0]];
 
-const TITLES: Record<ObjectId, string> = { ball: 'Ball', table: 'Table', floor: 'Floor', world: 'World' };
+/** Collapsible sub-panel, like Blender's properties sections. */
+const section = (title: string, ...children: (HTMLElement | null)[]) =>
+  h('details', { class: 'subpanel', open: true }, h('summary', { text: title }), ...children.filter((c): c is HTMLElement => !!c));
 
 /**
- * Properties of the selected object (like Blender's properties editor).
+ * Properties of the selected object (Blender's properties editor, Object tab).
  * Fields write straight into the scene; the simulation re-runs from t = 0.
  */
-export function createInspector(editor: SceneEditor, modes: TransformModeApi): { element: HTMLElement; syncMode: () => void } {
+export function createInspector(editor: SceneEditor): HTMLElement {
   const body = h('div', { class: 'inspector' });
-  const element = panel('Properties', body);
   let syncers: (() => void)[] = [];
-  let modeButtons: HTMLButtonElement[] = [];
+  let shownId: string | null | undefined;
+  let shownKind: string | null = null;
 
-  /** Set a field from the scene unless the user is typing in it. */
   const keep = (f: NumberField, get: () => number) => () => {
     if (document.activeElement !== f.input) f.value = +get().toFixed(6);
   };
-
-  function modeBar(available: TransformMode[]): HTMLElement {
-    modeButtons = available.map((m) =>
-      h('button', {
-        type: 'button',
-        text: m === 'translate' ? 'Move (G)' : 'Scale (T)',
-        'data-mode': m,
-        onclick: () => {
-          modes.set(m);
-          syncMode();
-        },
-      }),
-    );
-    syncMode();
-    return h('div', { class: 'mode-bar' }, h('span', { class: 'muted', text: '3D gizmo:' }), ...modeButtons);
-  }
-
-  function syncMode(): void {
-    for (const b of modeButtons) b.setAttribute('aria-pressed', String(b.dataset.mode === modes.get()));
-  }
-
   function num(label: string, unit: string, get: () => number, set: (v: number) => void, o: { min?: number; max?: number; step?: number; title?: string } = {}) {
     const f = numberField({ label, unit, value: +get().toFixed(6), min: o.min, max: o.max, step: o.step ?? 0.01, title: o.title, onChange: set });
     syncers.push(keep(f, get));
     return f.row;
   }
-
   function vec(label: string, unit: string, get: () => { x: number; y: number; z: number }, set: (v: { x: number; y: number; z: number }) => void, title?: string) {
     const f: VectorField = vectorField({ label, unit, value: get(), title, onChange: set });
     syncers.push(() => f.set(get()));
     return f.row;
   }
-
-  function render(): void {
-    syncers = [];
-    modeButtons = [];
-    const id = editor.selection;
-    const s = () => editor.scene;
-    const R = LIMITS.restitution;
-    if (!id) {
-      body.replaceChildren(h('p', { class: 'muted', text: 'Nothing selected. Click the ball, the table or the floor in the 3D view, or pick an item in the Scene list.' }));
-      return;
-    }
-    const content: (HTMLElement | null)[] = [h('h4', { text: TITLES[id] })];
-    if (id === 'world') {
-      content.push(num('Gravity g', 'm/s²', () => s().gravity, (v) => editor.setGravity(v), { min: 0, step: 0.01, title: 'Earth 9.81, Moon 1.62, Mars 3.71' }));
-    } else if (id === 'ball') {
-      content.push(
-        modeBar(['translate', 'scale']),
-        num('Mass', 'kg', () => s().ball.mass, (v) => editor.updateBall({ mass: v }), { min: LIMITS.ballMass.min, max: LIMITS.ballMass.max, step: 0.1 }),
-        num('Radius', 'm', () => s().ball.radius, (v) => editor.updateBall({ radius: v }), { min: LIMITS.ballRadius.min, max: LIMITS.ballRadius.max, step: 0.01 }),
-        num('Bounciness e', '', () => s().ball.restitution, (v) => editor.updateBall({ restitution: v }), {
-          min: R.min, max: R.max, step: 0.05,
-          title: 'Coefficient of restitution: 0 = no bounce, 1 = perfectly elastic. Effective value = e_ball × e_surface.',
-        }),
-        vec('Start position', 'm', () => s().ball.position, (p) => editor.updateBall({ position: p }), 'Position of the centre at t = 0'),
-        vec('Start velocity', 'm/s', () => s().ball.velocity, (v) => editor.updateBall({ velocity: v }), 'Velocity at t = 0'),
-      );
-    } else if (id === 'table') {
-      const L = LIMITS;
-      content.push(
-        modeBar(['translate', 'scale']),
-        num('Length (x)', 'm', () => s().table.length, (v) => editor.updateTable({ length: v }), { min: L.tableLength.min, max: L.tableLength.max, step: 0.1 }),
-        num('Width (z)', 'm', () => s().table.width, (v) => editor.updateTable({ width: v }), { min: L.tableWidth.min, max: L.tableWidth.max, step: 0.1 }),
-        num('Height', 'm', () => s().table.height, (v) => editor.updateTable({ height: v }), { min: L.tableHeight.min, max: L.tableHeight.max, step: 0.05, title: `Height of the top surface (thickness ${TABLE_THICKNESS} m)` }),
-        num('Centre x', 'm', () => s().table.x, (v) => editor.updateTable({ x: v }), { step: 0.1 }),
-        num('Centre z', 'm', () => s().table.z, (v) => editor.updateTable({ z: v }), { step: 0.1 }),
-        num('Static μₛ', '', () => s().table.muS, (v) => editor.updateTable({ muS: v }), { min: 0 }),
-        num('Kinetic μₖ', '', () => s().table.muK, (v) => editor.updateTable({ muK: v }), { min: 0 }),
-        num('Bounciness e', '', () => s().table.restitution, (v) => editor.updateTable({ restitution: v }), { min: R.min, max: R.max, step: 0.05 }),
-        effective(() => s().ball.restitution * s().table.restitution),
-        h('button', { type: 'button', class: 'danger wide', text: 'Remove table (Delete)', onclick: () => editor.updateTable({ enabled: false }) }),
-      );
-    } else if (id === 'floor') {
-      content.push(
-        num('Static μₛ', '', () => s().floor.muS, (v) => editor.updateFloor({ muS: v }), { min: 0 }),
-        num('Kinetic μₖ', '', () => s().floor.muK, (v) => editor.updateFloor({ muK: v }), { min: 0 }),
-        num('Bounciness e', '', () => s().floor.restitution, (v) => editor.updateFloor({ restitution: v }), { min: R.min, max: R.max, step: 0.05 }),
-        effective(() => s().ball.restitution * s().floor.restitution),
-        h('p', { class: 'muted', text: 'The floor is the plane y = 0 and extends forever.' }),
-      );
-    }
-    body.replaceChildren(...content.filter((c): c is HTMLElement => !!c));
-  }
-
-  function effective(get: () => number): HTMLElement {
-    const p = h('p', { class: 'muted' });
-    const sync = () => (p.textContent = `Ball bounce on this surface: e = e_ball × e_surface = ${get().toFixed(2)}`);
+  function note(get: () => string): HTMLElement {
+    const p = h('p', { class: 'muted small' });
+    const sync = () => (p.textContent = get());
     syncers.push(sync);
     sync();
     return p;
   }
 
+  function header(id: string, kind: string): HTMLElement {
+    const name = h('input', { type: 'text', class: 'name-input', value: editor.nameOf(id), 'aria-label': 'Name', spellcheck: false });
+    name.addEventListener('change', () => editor.rename(id, name.value));
+    syncers.push(() => {
+      if (document.activeElement !== name) name.value = editor.nameOf(id);
+    });
+    return h('div', { class: 'inspector-head' }, h('span', { class: `kind-icon kind-${kind}` }, icon(KIND_ICON[kind] ?? 'object', 16)), name,
+      editor.canRemove(id) ? h('button', { type: 'button', class: 'icon-btn ghost', title: 'Delete (Delete)', 'aria-label': 'Delete', onclick: () => editor.remove(id) }, icon('trash', 14)) : null);
+  }
+
+  function ballUi(id: string): HTMLElement[] {
+    const b = () => editor.scene.balls.find((x) => x.id === id) as BallSpec;
+    return [
+      header(id, 'ball'),
+      section('Initial state (t = 0)',
+        vec('Position', 'm', () => b().position, (p) => editor.updateBall(id, { position: p }), 'Centre of the ball at t = 0'),
+        vec('Velocity', 'm/s', () => b().velocity, (v) => editor.updateBall(id, { velocity: v })),
+      ),
+      section('Physical',
+        num('Mass', 'kg', () => b().mass, (v) => editor.updateBall(id, { mass: v }), { min: LIMITS.ballMass.min, max: LIMITS.ballMass.max, step: 0.1 }),
+        num('Radius', 'm', () => b().radius, (v) => editor.updateBall(id, { radius: v }), { min: LIMITS.ballRadius.min, max: LIMITS.ballRadius.max, step: 0.01 }),
+        num('Bounciness e', '', () => b().restitution, (v) => editor.updateBall(id, { restitution: v }), {
+          min: 0, max: 1, step: 0.05, title: 'Coefficient of restitution: 0 = no bounce, 1 = perfectly elastic. Against a surface: e_ball × e_surface.',
+        }),
+      ),
+    ];
+  }
+
+  function shapeUi(id: string): HTMLElement[] {
+    const s = () => editor.scene.shapes.find((x) => x.id === id) as ShapeSpec;
+    const kind = s().kind;
+    const S = LIMITS.size;
+    const dims: HTMLElement[] = [];
+    if (kind === 'cylinder' || kind === 'cone') {
+      const r = () => (s() as { radius: number }).radius;
+      dims.push(
+        num('Radius', 'm', r, (v) => editor.updateShape(id, { radius: v }), { min: LIMITS.shapeRadius.min, max: LIMITS.shapeRadius.max, step: 0.05 }),
+        num('Height', 'm', () => s().height, (v) => editor.updateShape(id, { height: v }), { min: S.min, max: S.max, step: 0.05 }),
+      );
+    } else {
+      const L = () => (s() as { length: number }).length;
+      const W = () => (s() as { width: number }).width;
+      dims.push(
+        num('Length (x)', 'm', L, (v) => editor.updateShape(id, { length: v }), { min: S.min, max: S.max, step: 0.1 }),
+        num('Width (z)', 'm', W, (v) => editor.updateShape(id, { width: v }), { min: S.min, max: S.max, step: 0.1 }),
+        num('Height (y)', 'm', () => s().height, (v) => editor.updateShape(id, { height: v }), { min: S.min, max: S.max, step: 0.05 }),
+      );
+      if (kind === 'incline') {
+        dims.push(num('Angle θ', '°', () => inclineAngleDeg(L(), s().height), (deg) => {
+          const t = Math.tan((Math.min(80, Math.max(1, deg)) * Math.PI) / 180);
+          editor.updateShape(id, { height: L() * t });
+        }, { min: 1, max: 80, step: 1, title: 'Slope angle; changing it changes the height (length fixed)' }));
+      }
+    }
+    const m = () => s().material;
+    return [
+      header(id, kind),
+      section('Transform',
+        vec('Position', 'm', () => s().position, (p) => editor.updateShape(id, { position: p }), 'Centre of the base'),
+        vec('Rotation', '°', () => s().rotation, (r) => editor.updateShape(id, { rotation: r }), 'Euler angles about x, y, z (degrees)'),
+      ),
+      section('Dimensions', ...dims),
+      section('Surface',
+        num('Static μₛ', '', () => m().muS, (v) => editor.updateShape(id, { material: { muS: v } }), { min: 0 }),
+        num('Kinetic μₖ', '', () => m().muK, (v) => editor.updateShape(id, { material: { muK: v } }), { min: 0 }),
+        num('Bounciness e', '', () => m().restitution, (v) => editor.updateShape(id, { material: { restitution: v } }), { min: 0, max: 1, step: 0.05 }),
+        note(() => 'A ball bounces off this surface with e = e_ball × e_surface.'),
+      ),
+      h('p', { class: 'muted small', text: 'Shapes are fixed in place for now; balls interact with them.' }),
+    ];
+  }
+
+  function floorUi(): HTMLElement[] {
+    const m = () => editor.scene.floor;
+    return [
+      h('div', { class: 'inspector-head' }, h('span', { class: 'kind-icon kind-floor' }, icon('floor', 16)), h('span', { class: 'name-static', text: 'Floor' })),
+      section('Surface',
+        num('Static μₛ', '', () => m().muS, (v) => editor.updateFloor({ muS: v }), { min: 0 }),
+        num('Kinetic μₖ', '', () => m().muK, (v) => editor.updateFloor({ muK: v }), { min: 0 }),
+        num('Bounciness e', '', () => m().restitution, (v) => editor.updateFloor({ restitution: v }), { min: 0, max: 1, step: 0.05 }),
+      ),
+      h('p', { class: 'muted small', text: 'The floor is the plane y = 0 and extends forever.' }),
+    ];
+  }
+
+  function worldUi(): HTMLElement[] {
+    return [
+      h('div', { class: 'inspector-head' }, h('span', { class: 'kind-icon kind-world' }, icon('world', 16)), h('span', { class: 'name-static', text: 'World' })),
+      section('Gravity',
+        num('g', 'm/s²', () => editor.scene.gravity, (v) => editor.setGravity(v), { min: 0, step: 0.01, title: 'Acceleration due to gravity, pointing along −y' }),
+        h('div', { class: 'chip-row' }, ...GRAVITY_PRESETS.map(([label, g]) => h('button', { type: 'button', class: 'chip', text: label, title: `${g} m/s²`, onclick: () => editor.setGravity(g) }))),
+      ),
+    ];
+  }
+
+  function render(): void {
+    syncers = [];
+    const id = editor.selection;
+    shownId = id;
+    shownKind = editor.kindOf(id);
+    if (!id) {
+      body.replaceChildren(h('div', { class: 'empty' }, icon('object', 28), h('p', { text: 'Nothing selected' }), h('p', { class: 'muted small', text: 'Click an object in the 3D view or in the Scene list. Shift+A adds a new one.' })));
+      return;
+    }
+    const content = id === WORLD_ID ? worldUi() : id === FLOOR_ID ? floorUi() : shownKind === 'ball' ? ballUi(id) : shapeUi(id);
+    body.replaceChildren(...content);
+  }
+
   editor.events.on('selection', render);
-  editor.events.on('scene', () => syncers.forEach((f) => f()));
+  editor.events.on('scene', () => {
+    // Re-render if the selected object disappeared; otherwise just refresh values.
+    if (editor.kindOf(shownId ?? null) !== shownKind) render();
+    else syncers.forEach((f) => f());
+  });
   render();
-  return { element, syncMode };
+  return body;
 }

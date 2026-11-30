@@ -25,9 +25,9 @@ export function h<K extends keyof HTMLElementTagNameMap>(
   return el;
 }
 
-/** Collapsible sidebar section. */
+/** Collapsible sub-panel (Blender-style properties section). */
 export function panel(title: string, ...children: Child[]): HTMLDetailsElement {
-  return h('details', { class: 'panel', open: true }, h('summary', { text: title }), ...children);
+  return h('details', { class: 'subpanel', open: true }, h('summary', { text: title }), ...children);
 }
 
 export interface NumberFieldOptions {

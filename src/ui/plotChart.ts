@@ -1,6 +1,7 @@
 import uPlot from 'uplot';
 import 'uplot/dist/uPlot.min.css';
 import { QUANTITIES, type Quantity, type SeriesRole, quantitySeries } from '../core';
+import type { History } from '../core';
 import type { SimulationController } from '../sim/controller';
 import { AXIS_COLORS, ENERGY_COLORS, cssVar } from '../theme';
 import { h } from './dom';
@@ -26,6 +27,8 @@ export class PlotChart {
     readonly quantity: Quantity,
     private readonly body: HTMLElement,
     private readonly height: () => number,
+    /** which ball's history to plot (re-read on every refresh) */
+    private readonly source: () => History | null,
   ) {
     const empty = [[], ...QUANTITIES[quantity].series.map(() => [])] as unknown as uPlot.AlignedData;
     this.plot = new uPlot(this.options(), empty, body);
@@ -39,6 +42,11 @@ export class PlotChart {
 
   resize(): void {
     this.plot.setSize({ width: Math.max(200, this.body.clientWidth), height: this.height() });
+  }
+
+  /** Force a data refresh (e.g. the plotted ball changed). */
+  invalidate(): void {
+    this.dirty = true;
   }
 
   /** Call once per animation frame. */
@@ -59,7 +67,9 @@ export class PlotChart {
   }
 
   private refresh(): void {
-    this.plot.setData(quantitySeries(this.sim.history, this.quantity) as unknown as uPlot.AlignedData);
+    const h = this.source();
+    const data = h ? quantitySeries(h, this.quantity) : [[], ...QUANTITIES[this.quantity].series.map(() => [])];
+    this.plot.setData(data as unknown as uPlot.AlignedData);
     this.dirty = false;
     this.lastRefresh = performance.now();
   }

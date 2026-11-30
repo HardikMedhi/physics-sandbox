@@ -16,6 +16,14 @@ export interface ForcePanel {
   readonly element: HTMLElement;
   /** Set magnitude/azimuth/elevation from a force vector (e.g. dragged arrow), N. */
   setVector(f: { x: number; y: number; z: number }): void;
+  /** Re-read the target ball (after the focus changes). */
+  refreshTarget(): void;
+}
+
+export interface ForceTarget {
+  /** the ball forces are applied to */
+  target: () => { id: string; name: string };
+  nameOf: (id: string) => string;
 }
 
 const RAD = 180 / Math.PI;
@@ -24,8 +32,10 @@ const round = (v: number, digits: number) => Math.round(v * 10 ** digits) / 10 *
 /** Panel for defining and applying forces, plus the list of applied forces. */
 export function createForcePanel(
   sim: SimulationController,
+  who: ForceTarget,
   onPreview: (force: Vec3 | null) => void,
 ): ForcePanel {
+  const targetLabel = h('div', { class: 'target-row' });
   const magnitude = numberField({ label: 'Magnitude', unit: 'N', value: 3, min: 0, step: 0.1, onInput: refresh });
   const azimuth = numberField({
     label: 'Azimuth', unit: '°', value: 0, min: -360, max: 360, step: 5, onInput: refresh,
@@ -89,6 +99,7 @@ export function createForcePanel(
   function apply(): void {
     if (magnitude.value <= 0) return;
     sim.applyForce({
+      bodyId: who.target().id,
       magnitude: magnitude.value,
       azimuthDeg: azimuth.value,
       elevationDeg: elevation.value,
@@ -105,7 +116,7 @@ export function createForcePanel(
           'li',
           { class: isActive(f, t) ? 'active' : '' },
           h('span', {
-            text: `${f.id}: ${fmt(f.magnitude, 2)} N (${fmt(v.x, 2)}, ${fmt(v.y, 2)}, ${fmt(v.z, 2)}) · ${fmt(f.start, 3)}–${fmt(f.start + f.duration, 3)} s`,
+            text: `${who.nameOf(f.bodyId)}: ${fmt(f.magnitude, 2)} N (${fmt(v.x, 2)}, ${fmt(v.y, 2)}, ${fmt(v.z, 2)}) · ${fmt(f.start, 3)}–${fmt(f.start + f.duration, 3)} s`,
           }),
           h('button', { type: 'button', class: 'icon', title: 'Remove force (re-simulates from t = 0)', text: '×', onclick: () => sim.removeForce(f.id) }),
         );
@@ -115,7 +126,7 @@ export function createForcePanel(
   }
 
   function renderApplyLabel(): void {
-    applyBtn.textContent = `Apply force at t = ${fmt(sim.time, 3)} s`;
+    applyBtn.textContent = `Apply to ${who.target().name} at t = ${fmt(sim.time, 3)} s`;
   }
 
   // Rebuild the list only when the set of active forces changes, so buttons
@@ -135,10 +146,15 @@ export function createForcePanel(
   renderList();
   renderApplyLabel();
 
-  const hint = h('p', { class: 'muted', text: 'Tip: drag the orange handle at the arrow tip in the 3D view. The drag moves in the plane facing the camera (use the Top view for horizontal pushes); hold Shift to keep it horizontal.' });
+  const hint = h('p', { class: 'muted small', text: 'Drag the orange handle at the arrow tip in the 3D view to set the force. It moves in the plane facing the camera (Top view = horizontal pushes); hold Shift to stay horizontal.' });
+  const refreshTarget = () => {
+    targetLabel.replaceChildren(h('span', { class: 'muted', text: 'Applies to' }), h('strong', { text: who.target().name }));
+    renderApplyLabel();
+  };
 
   const element = panel(
-    'Force',
+    'Apply a force',
+    targetLabel,
     magnitude.row,
     azimuth.row,
     elevation.row,
@@ -148,8 +164,8 @@ export function createForcePanel(
     h('label', { class: 'check' }, showPreview, h('span', { text: 'Show preview arrow' })),
     applyBtn,
     hint,
-    h('h4', { text: 'Applied forces' }),
-    list,
   );
-  return { element, setVector };
+  const listPanel = panel('Applied forces', list);
+  refreshTarget();
+  return { element: h('div', {}, element, listPanel), setVector, refreshTarget };
 }

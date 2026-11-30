@@ -38,9 +38,9 @@ const GRID_GLSL = /* glsl */ `
     float onZ = 1.0 - clamp(abs(p.x) / fwidth(p.x) - 0.75, 0.0, 1.0); // z-axis: x = 0
     float fadeFar = max(40.0, 12.0 * abs(cameraPosition.y));
     float fade = 1.0 - smoothstep(0.25 * fadeFar, fadeFar, distance(cameraPosition, world));
-    vec3 color = ${hex('#4a535c')};
+    vec3 color = ${hex('#5d6670')};
     float alpha = minor * 0.55;
-    if (major * 0.75 > alpha) { color = ${hex('#262c33')}; alpha = major * 0.75; }
+    if (major * 0.75 > alpha) { color = ${hex('#7d8792')}; alpha = major * 0.75; }
     if (onZ > 0.0) { color = mix(color, ${hex(AXIS_COLORS.z)}, onZ); alpha = max(alpha, onZ * 0.9); }
     if (onX > 0.0) { color = mix(color, ${hex(AXIS_COLORS.x)}, onX); alpha = max(alpha, onX * 0.9); }
     return vec4(color, alpha * fade);
@@ -51,7 +51,7 @@ const GRID_GLSL = /* glsl */ `
 export function createInfiniteFloor(): THREE.Mesh {
   const size = FLOOR_SIZE;
   const segments = FLOOR_SIZE / FLOOR_CELL;
-  const material = new THREE.MeshStandardMaterial({ color: 0x9aa4ad, roughness: 0.95 });
+  const material = new THREE.MeshStandardMaterial({ color: 0x40464e, roughness: 0.95 });
   material.onBeforeCompile = (shader) => {
     shader.vertexShader = shader.vertexShader
       .replace('#include <common>', '#include <common>\nvarying vec3 vGridWorld;')

@@ -3,16 +3,20 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="dark" />
+    <meta name="theme-color" content="#1b1d21" />
     <title>Physics Sandbox</title>
   </head>
   <body>
     <div id="app">
-      <main id="stage">
-        <div id="viewport"></div>
-        <section id="plots" aria-label="Plots"></section>
+      <header id="menubar"></header>
+      <main id="workspace">
+        <section id="stage">
+          <div id="viewport"></div>
+          <section id="plots" aria-label="Plots"></section>
+        </section>
+        <aside id="dock" aria-label="Scene and properties"></aside>
       </main>
-      <aside id="sidebar" aria-label="Controls"></aside>
       <footer id="timeline" aria-label="Timeline"></footer>
     </div>
     <script type="module" src="/src/main.ts"></script>

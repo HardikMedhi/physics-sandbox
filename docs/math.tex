@@ -205,6 +205,60 @@ the damped camera was still settling. The floor is now a \SI{2}{km} plane made o
 are short) that is re-centred under the camera in whole cells. Since the grid is computed from world coordinates, the
 re-centring is invisible.
 
+\section{Milestone 3: shapes as distance fields}
+
+\subsection{Signed distance functions}
+Every static shape is described by a \emph{signed distance function} (SDF) $d(\vect{p})$: the distance from $\vect{p}$ to the
+shape's surface, negative inside. For a ball of radius $r$ centred at $\vect{c}$:
+\[
+  d(\vect{c}) - r \;\begin{cases} > 0 & \text{gap: not touching}\\ = 0 & \text{touching}\\ < 0 & \text{overlapping (penetration depth } r - d).\end{cases}
+\]
+The exact SDFs used (after Quilez~\cite{quilez}) are, in each shape's local frame:
+\begin{align}
+  \text{box (half-sizes } \vect{b}\text{):}\quad & d = \bigl|\max(\vect{q},\vect{0})\bigr| + \min\bigl(\max(q_x,q_y,q_z),0\bigr),\quad \vect{q} = |\vect{p}|-\vect{b},\\
+  \text{cylinder:}\quad & \vect{w} = \bigl(\sqrt{p_x^2+p_z^2}-R,\ |p_y|-h\bigr),\quad d = \min(\max(w_1,w_2),0) + |\max(\vect{w},\vect{0})|,
+\end{align}
+and similar 2D-profile constructions for the cone (distance to a triangle revolved about $y$) and the inclined plane
+(a right triangle extruded along $z$). A table is the \emph{union} of five boxes, and a union's SDF is the minimum
+of its parts' SDFs.
+
+\subsection{Normals from the gradient}
+The outward normal is the gradient of the distance field, $\unitv{n} = \nabla d/|\nabla d|$, evaluated by central
+differences with $h = \SI{1}{\micro m}$:
+\[
+  \partial_x d \approx \frac{d(\vect{p}+h\unitv{x}) - d(\vect{p}-h\unitv{x})}{2h},
+\]
+which costs six extra SDF evaluations per contact. Because the SDFs are exact, $|\nabla d| = 1$ away from edges, and
+moving the ball by $(r-d)\,\unitv{n}$ puts it exactly on the surface.
+
+\subsection{Rotated shapes}
+A shape with rotation matrix $\mathsf{R}$ (Euler angles in XYZ order, $\mathsf{R} = \mathsf{R}_x\mathsf{R}_y\mathsf{R}_z$, the
+convention three.js uses) and base position $\vect{p}_0$ is queried in its local frame:
+$d_\text{world}(\vect{p}) = d_\text{local}\bigl(\mathsf{R}^{\mathsf{T}}(\vect{p}-\vect{p}_0)\bigr)$, using that
+$\mathsf{R}^{-1} = \mathsf{R}^{\mathsf{T}}$ for rotations. A bounding sphere around each shape skips the SDF entirely when a
+ball is clearly far away.
+
+\subsection{Several contacts at once}
+A ball in the corner where a ramp meets the floor touches two surfaces. The exact normal forces solve a small
+\emph{linear complementarity problem}~\cite{stewart2000}. The sandbox uses a sequential approximation: contacts
+are processed in order, and each contact's normal force cancels whatever push into its own surface remains after the
+earlier contacts. This is exact for a single contact and for perpendicular surfaces, and a good approximation otherwise.
+
+\subsection{Sub-stepping against tunnelling}
+A fast, small ball can move more than the thickness of a table top in one step and pass straight through it.
+Each step $\Delta t$ is therefore split into $k$ equal sub-steps, with
+\[
+  k = \left\lceil \frac{(|\vect{v}| + a_\text{max}\Delta t)\,\Delta t}{0.4\,r} \right\rceil,\qquad 1\le k\le 64,
+\]
+so that no ball moves more than 40\,\% of its radius per sub-step. $k$ depends only on the state, so results stay
+deterministic, and for ordinary speeds $k = 1$.
+
+\subsection{Placing new objects}
+A new object is placed at the first point of the golden-angle spiral
+$\vect{x}_k = \vect{x}_0 + s\sqrt{k}\,(\cos k\varphi_g, \sin k\varphi_g)$, with $\varphi_g = \pi(3-\sqrt5)\approx\ang{137.5}$,
+whose footprint circle does not overlap any other object's. The golden angle spreads the points evenly over a disc
+without radial lines~\cite{vogel1979}.
+
 \section*{Changelog}
 \begin{itemize}
   \item \textbf{Milestone 1} --- semi-implicit Euler, friction regularisation, landing snap,
@@ -214,6 +268,8 @@ re-centring is invisible.
   \item \textbf{Milestone 1.2} --- point-to-segment picking, derivative-based grid lines, distance fade.
   \item \textbf{Milestone 2} --- impact reflection and rest threshold, energy conservation of the integrator,
         floating-point analysis of the floor shimmer.
+  \item \textbf{Milestone 3} --- signed distance fields, gradient normals, rotated shapes, sequential multi-contact,
+        sub-stepping, golden-angle placement.
 \end{itemize}
 
 \printbibliography

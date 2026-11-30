@@ -200,6 +200,54 @@ These are \emph{initial conditions} and \emph{parameters}. Newtonian motion is f
 so every edit re-runs the simulation from $t=0$. Two rules keep the scene physically sensible: the ball cannot be placed inside
 the table top or below the floor, and a ball resting on the table moves with the table when the table is moved or resized.
 
+\section{Milestone 3: many objects}
+
+\subsection{Scene contents}
+The scene can now hold several balls (up to 8) and static shapes: cuboids, cylinders, cones (up to 6 each),
+inclined planes (up to 4) and tables (up to 2). Shapes are \emph{static}: they are fixed in place and act on balls only
+through contact forces. Each shape has a position, an orientation (three rotation angles) and its own friction and
+bounciness. The table is now an independent object: moving it no longer carries a ball with it, so a ball left in
+mid-air simply falls when the simulation runs.
+
+\subsection{Contact with any surface}
+Until now every surface was horizontal, so the normal force was always vertical. With tilted and curved surfaces the
+normal force acts along the surface's outward \emph{normal} $\unitv{n}$ at the point of contact~\cite{taylor2005}.
+The same rules apply as before, written along $\unitv{n}$ instead of $y$:
+\begin{itemize}
+  \item a surface pushes only if the ball touches it and is not moving away ($\vect{v}\cdot\unitv{n}\le 0$), with
+        $N = \max(0, -\vect{F}\cdot\unitv{n})$;
+  \item friction acts in the tangent plane. It is kinetic, $-\mu_k N\,\hat{\vect{v}}_t$, when the ball slides with
+        tangential velocity $\vect{v}_t = \vect{v} - (\vect{v}\cdot\unitv{n})\unitv{n}$, and static (cancelling the
+        tangential push $\vect{F}_t$) when $|\vect{F}_t|\le\mu_s N$;
+  \item in an impact only the normal velocity reverses: $v_n\to -e\,v_n$.
+\end{itemize}
+
+\subsection{The inclined plane}
+The classic example. On a slope of angle $\theta$ the weight $mg$ splits into a component $mg\sin\theta$ down the slope
+and $mg\cos\theta$ into it, so $N = mg\cos\theta$~\cite{halliday2013}. The ball
+\begin{itemize}
+  \item stays at rest if $\tan\theta \le \mu_s$ (the angle of repose);
+  \item otherwise slides down with $a = g(\sin\theta - \mu_k\cos\theta)$.
+\end{itemize}
+Both results are automated tests. The incline's angle can be typed in directly (its height then follows from
+$h = L\tan\theta$). Remember that the ball here \emph{slides}; a rolling ball would accelerate at
+$\tfrac57 g\sin\theta$ instead, which is planned for a later milestone.
+
+\subsection{Collisions between balls}
+Two balls collide when the distance between their centres falls below $r_1+r_2$. Along the line of centres
+$\unitv{n}$, momentum is conserved and the relative normal velocity reverses with restitution
+$e = e_1 e_2$~\cite{taylor2005}:
+\begin{equation}
+  J = \frac{-(1+e)\,(\vect{v}_2-\vect{v}_1)\cdot\unitv{n}}{1/m_1 + 1/m_2},\qquad
+  \vect{v}_1 \leftarrow \vect{v}_1 - \frac{J}{m_1}\unitv{n},\quad \vect{v}_2 \leftarrow \vect{v}_2 + \frac{J}{m_2}\unitv{n}.
+\end{equation}
+For equal masses and $e=1$ a head-on collision exchanges the velocities, as in Newton's cradle (tested). Friction between balls
+is ignored, so balls never set each other spinning or sliding sideways.
+
+\subsection{Which ball is ``the'' ball?}
+Forces are applied to, and plots, the force arrows and the readout show, the \emph{focused} ball: the ball selected most
+recently (marked with a dot in the scene list). Every ball keeps its own recorded history.
+
 \section*{Changelog}
 \begin{itemize}
   \item \textbf{Milestone 1} --- particle on a table: gravity, timed applied forces, normal force,
@@ -209,6 +257,8 @@ the table top or below the floor, and a ball resting on the table moves with the
   \item \textbf{Milestone 1.2} --- force tooltips (free-body diagram readout).
   \item \textbf{Milestone 2} --- coefficient of restitution (bouncing), energy plot, editable initial
         conditions (position, velocity) and object properties.
+  \item \textbf{Milestone 3} --- multiple balls with ball--ball collisions; static cuboids, cylinders, cones, inclines and
+        tables; contact with tilted and curved surfaces; table no longer carries the ball.
 \end{itemize}
 
 \printbibliography

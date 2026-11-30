@@ -2,193 +2,248 @@
  * Editable scene description (what the user builds in the sandbox) and its
  * translation into physics parameters. Pure functions, no DOM.
  */
-import type { Surface, WorldParams } from './types';
-import { type Vec3, vec3 } from './vec3';
-
-export interface BallSettings {
-  /** kg */
-  mass: number;
-  /** m */
-  radius: number;
-  /** bounciness (coefficient of restitution), 0–1 */
-  restitution: number;
-  /** initial position of the centre (t = 0), m */
-  position: Vec3;
-  /** initial velocity (t = 0), m/s */
-  velocity: Vec3;
-}
-
-export interface TableSettings {
-  enabled: boolean;
-  /** size along x, m */
-  length: number;
-  /** size along z, m */
-  width: number;
-  /** height of the top above the floor, m */
-  height: number;
-  /** centre of the table in the floor plane, m */
-  x: number;
-  z: number;
-  muS: number;
-  muK: number;
-  restitution: number;
-}
-
-export interface FloorSettings {
-  muS: number;
-  muK: number;
-  restitution: number;
-}
+import { findContacts } from './contact';
+import { compileShape, halfExtents } from './shapes';
+import type { BallSpec, Material, ShapeKind, ShapeSpec, WorldParams } from './types';
+import { type Vec3, add, scale, vec3 } from './vec3';
 
 export interface SceneSettings {
   /** m/s² */
-  gravity: number;
-  ball: BallSettings;
-  table: TableSettings;
-  floor: FloorSettings;
+  readonly gravity: number;
+  readonly floor: Material;
+  readonly balls: readonly BallSpec[];
+  readonly shapes: readonly ShapeSpec[];
 }
 
-export const TABLE_THICKNESS = 0.04;
+export type ObjectKind = 'ball' | ShapeKind;
+
+export const KIND_LABEL: Readonly<Record<ObjectKind, string>> = {
+  ball: 'Ball',
+  table: 'Table',
+  box: 'Cuboid',
+  cylinder: 'Cylinder',
+  cone: 'Cone',
+  incline: 'Inclined plane',
+};
+
+/** Maximum number of objects of each kind (kept small for now; also bounds the cost on phones). */
+export const MAX_COUNT: Readonly<Record<ObjectKind, number>> = {
+  ball: 8,
+  table: 2,
+  box: 6,
+  cylinder: 6,
+  cone: 6,
+  incline: 4,
+};
 
 export const LIMITS = {
-  tableLength: { min: 0.2, max: 20 },
-  tableWidth: { min: 0.2, max: 20 },
-  tableHeight: { min: 0.1, max: 3 },
+  size: { min: 0.05, max: 20 },
+  shapeRadius: { min: 0.02, max: 10 },
   ballRadius: { min: 0.005, max: 1 },
   ballMass: { min: 0.001, max: 1000 },
   restitution: { min: 0, max: 1 },
 } as const;
 
-const DEFAULT_TABLE: TableSettings = {
-  enabled: true, length: 2.4, width: 1.2, height: 0.8, x: 0, z: 0, muS: 0.25, muK: 0.2, restitution: 1,
-};
-const DEFAULT_RADIUS = 0.05;
-
-export const DEFAULT_SCENE: Readonly<SceneSettings> = {
-  gravity: 9.81,
-  ball: {
-    mass: 1,
-    radius: DEFAULT_RADIUS,
-    restitution: 0.6,
-    // left third of the table, resting on it
-    position: vec3((-2 / 3) * (DEFAULT_TABLE.length / 2), DEFAULT_TABLE.height + DEFAULT_RADIUS, 0),
-    velocity: vec3(),
-  },
-  table: DEFAULT_TABLE,
-  floor: { muS: 0.5, muK: 0.4, restitution: 1 },
-};
-
-/** Geometry of the table top (physics bounds and rendering). */
-export interface TableSpec {
-  top: number;
-  halfX: number;
-  halfZ: number;
-  thickness: number;
-  /** centre in the floor plane */
-  x: number;
-  z: number;
-}
-
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-const EPS = 1e-6;
+const ROT0 = vec3();
 
-export function tableSpec(t: TableSettings): TableSpec | null {
-  if (!t.enabled) return null;
-  return {
-    top: clamp(t.height, LIMITS.tableHeight.min, LIMITS.tableHeight.max),
-    halfX: clamp(t.length, LIMITS.tableLength.min, LIMITS.tableLength.max) / 2,
-    halfZ: clamp(t.width, LIMITS.tableWidth.min, LIMITS.tableWidth.max) / 2,
-    thickness: TABLE_THICKNESS,
-    x: t.x,
-    z: t.z,
-  };
+const DEFAULT_BALL_RADIUS = 0.05;
+const DEFAULT_TABLE: ShapeSpec = {
+  id: 'table-1', name: 'Table 1', kind: 'table',
+  position: vec3(), rotation: ROT0, length: 2.4, width: 1.2, height: 0.8,
+  material: { muS: 0.25, muK: 0.2, restitution: 1 },
+};
+
+export const DEFAULT_SCENE: SceneSettings = {
+  gravity: 9.81,
+  floor: { muS: 0.5, muK: 0.4, restitution: 1 },
+  balls: [{
+    id: 'ball-1', name: 'Ball 1', mass: 1, radius: DEFAULT_BALL_RADIUS, restitution: 0.6,
+    position: vec3(-0.8, 0.8 + DEFAULT_BALL_RADIUS, 0), velocity: vec3(),
+  }],
+  shapes: [DEFAULT_TABLE],
+};
+
+export function kindOf(scene: SceneSettings, id: string): ObjectKind | null {
+  if (scene.balls.some((b) => b.id === id)) return 'ball';
+  return scene.shapes.find((s) => s.id === id)?.kind ?? null;
 }
 
-const overTable = (t: TableSpec, p: Vec3) => Math.abs(p.x - t.x) <= t.halfX && Math.abs(p.z - t.z) <= t.halfZ;
+export function countOf(scene: SceneSettings, kind: ObjectKind): number {
+  return kind === 'ball' ? scene.balls.length : scene.shapes.filter((s) => s.kind === kind).length;
+}
 
-/** True when the ball is resting on the table top. */
-export function ballOnTable(s: SceneSettings): boolean {
-  const t = tableSpec(s.table);
-  return !!t && overTable(t, s.ball.position) && Math.abs(s.ball.position.y - (t.top + s.ball.radius)) < EPS;
+export const canAdd = (scene: SceneSettings, kind: ObjectKind): boolean => countOf(scene, kind) < MAX_COUNT[kind];
+
+/** Smallest free number n for ids like "box-n". */
+function nextNumber(scene: SceneSettings, kind: ObjectKind): number {
+  const used = new Set([...scene.balls, ...scene.shapes].map((o) => o.id).filter((id) => id.startsWith(`${kind}-`)).map((id) => Number(id.slice(kind.length + 1))));
+  let n = 1;
+  while (used.has(n)) n++;
+  return n;
+}
+
+function defaultShape(kind: ShapeKind, id: string, name: string, at: Vec3): ShapeSpec {
+  const common = { id, name, position: vec3(at.x, 0, at.z), rotation: ROT0 };
+  switch (kind) {
+    case 'table': return { ...common, kind, length: 2.4, width: 1.2, height: 0.8, material: { muS: 0.25, muK: 0.2, restitution: 1 } };
+    case 'box': return { ...common, kind, length: 0.5, width: 0.5, height: 0.5, material: { muS: 0.4, muK: 0.3, restitution: 1 } };
+    case 'cylinder': return { ...common, kind, radius: 0.25, height: 0.6, material: { muS: 0.4, muK: 0.3, restitution: 1 } };
+    case 'cone': return { ...common, kind, radius: 0.3, height: 0.6, material: { muS: 0.4, muK: 0.3, restitution: 1 } };
+    case 'incline': return { ...common, kind, length: 2, width: 0.8, height: 0.6, material: { muS: 0.2, muK: 0.15, restitution: 1 } };
+  }
 }
 
 /**
- * Keep the ball out of solid objects: never below the floor, and never
- * inside the table top (it is lifted onto it). A ball under the table is allowed.
+ * Add an object of the given kind near floor point `at`. Returns the new scene
+ * and the new object's id, or null when the limit for that kind is reached.
  */
-export function constrainBallPosition(s: SceneSettings, p: Vec3): Vec3 {
-  const r = s.ball.radius;
-  let y = Math.max(r, p.y);
-  const t = tableSpec(s.table);
-  if (t && overTable(t, p) && y < t.top + r && y > t.top - t.thickness - r) y = t.top + r;
-  return vec3(p.x, y, p.z);
-}
-
-export function updateBall(s: SceneSettings, patch: Partial<BallSettings>): SceneSettings {
-  const wasOnTable = ballOnTable(s);
-  const wasOnFloor = Math.abs(s.ball.position.y - s.ball.radius) < EPS;
-  const ball: BallSettings = { ...s.ball, ...patch };
-  ball.radius = clamp(ball.radius, LIMITS.ballRadius.min, LIMITS.ballRadius.max);
-  ball.mass = clamp(ball.mass, LIMITS.ballMass.min, LIMITS.ballMass.max);
-  ball.restitution = clamp(ball.restitution, LIMITS.restitution.min, LIMITS.restitution.max);
-  // A resting ball keeps resting on its surface when only its radius changes.
-  if (patch.radius !== undefined && patch.position === undefined) {
-    const t = tableSpec(s.table);
-    if (wasOnTable && t) ball.position = vec3(ball.position.x, t.top + ball.radius, ball.position.z);
-    else if (wasOnFloor) ball.position = vec3(ball.position.x, ball.radius, ball.position.z);
+export function addObject(scene: SceneSettings, kind: ObjectKind, at: Vec3): { scene: SceneSettings; id: string } | null {
+  if (!canAdd(scene, kind)) return null;
+  const n = nextNumber(scene, kind);
+  const id = `${kind}-${n}`;
+  const name = `${KIND_LABEL[kind]} ${n}`;
+  if (kind === 'ball') {
+    const r = DEFAULT_BALL_RADIUS;
+    // Drop it from a little above whatever is at `at`, so it lands on top.
+    const ball: BallSpec = { id, name, mass: 1, radius: r, restitution: 0.6, position: vec3(at.x, at.y + r, at.z), velocity: vec3() };
+    return { scene: constrainBalls({ ...scene, balls: [...scene.balls, ball] }), id };
   }
-  const next = { ...s, ball };
-  next.ball.position = constrainBallPosition(next, ball.position);
-  return next;
+  const shape = defaultShape(kind, id, name, at);
+  return { scene: constrainBalls({ ...scene, shapes: [...scene.shapes, shape] }), id };
 }
 
-/** Edit the table; a ball resting on it is carried along (moved and raised/lowered). */
-export function updateTable(s: SceneSettings, patch: Partial<TableSettings>): SceneSettings {
-  const table: TableSettings = { ...s.table, ...patch };
-  table.length = clamp(table.length, LIMITS.tableLength.min, LIMITS.tableLength.max);
-  table.width = clamp(table.width, LIMITS.tableWidth.min, LIMITS.tableWidth.max);
-  table.height = clamp(table.height, LIMITS.tableHeight.min, LIMITS.tableHeight.max);
-  table.restitution = clamp(table.restitution, LIMITS.restitution.min, LIMITS.restitution.max);
-  let ball = s.ball;
-  if (ballOnTable(s) && table.enabled) {
-    const p = s.ball.position;
-    ball = { ...ball, position: vec3(p.x + table.x - s.table.x, table.height + ball.radius, p.z + table.z - s.table.z) };
-  }
-  const next = { ...s, table, ball };
-  next.ball = { ...ball, position: constrainBallPosition(next, ball.position) };
-  return next;
-}
-
-export function updateFloor(s: SceneSettings, patch: Partial<FloorSettings>): SceneSettings {
-  const floor = { ...s.floor, ...patch };
-  floor.restitution = clamp(floor.restitution, LIMITS.restitution.min, LIMITS.restitution.max);
-  return { ...s, floor };
-}
-
-export function buildWorldParams(s: SceneSettings): WorldParams {
-  const floor: Surface = {
-    id: 'floor',
-    top: 0,
-    xMin: -Infinity, xMax: Infinity,
-    zMin: -Infinity, zMax: Infinity,
-    muS: s.floor.muS, muK: s.floor.muK, restitution: s.floor.restitution,
+/**
+ * A spot near `near` (on the floor plane) where a new object of this kind
+ * does not overlap existing ones, searching outward on a golden-angle spiral.
+ * Footprints are approximated by circles around each object's base.
+ * Balls only avoid other balls (they may be dropped onto shapes).
+ */
+export function findFreeSpot(scene: SceneSettings, kind: ObjectKind, near: Vec3): Vec3 {
+  const footprint = (s: ShapeSpec) => {
+    const he = halfExtents(s);
+    return Math.hypot(he.x, he.z);
   };
-  const t = tableSpec(s.table);
-  const surfaces: Surface[] = [floor];
-  if (t) {
-    surfaces.unshift({
-      id: 'table',
-      top: t.top,
-      xMin: t.x - t.halfX, xMax: t.x + t.halfX,
-      zMin: t.z - t.halfZ, zMax: t.z + t.halfZ,
-      muS: s.table.muS, muK: s.table.muK, restitution: s.table.restitution,
-    });
+  const r0 = kind === 'ball' ? DEFAULT_BALL_RADIUS : footprint(defaultShape(kind, '', '', near));
+  const obstacles = [
+    ...scene.balls.map((b) => ({ x: b.position.x, z: b.position.z, r: b.radius })),
+    ...(kind === 'ball' ? [] : scene.shapes.map((s) => ({ x: s.position.x, z: s.position.z, r: footprint(s) }))),
+  ];
+  const gap = 0.1;
+  const step = Math.max(0.25, r0);
+  for (let k = 0; k < 400; k++) {
+    const radius = step * Math.sqrt(k);
+    const a = k * 2.399963; // golden angle
+    const x = near.x + radius * Math.cos(a);
+    const z = near.z + radius * Math.sin(a);
+    if (obstacles.every((o) => Math.hypot(x - o.x, z - o.z) >= r0 + o.r + gap)) return vec3(x, near.y, z);
   }
+  return near;
+}
+
+/** Remove an object. The last remaining ball cannot be removed. */
+export function removeObject(scene: SceneSettings, id: string): SceneSettings {
+  if (scene.balls.some((b) => b.id === id)) {
+    if (scene.balls.length <= 1) return scene;
+    return { ...scene, balls: scene.balls.filter((b) => b.id !== id) };
+  }
+  return { ...scene, shapes: scene.shapes.filter((s) => s.id !== id) };
+}
+
+export type BallPatch = Partial<Omit<BallSpec, 'id'>>;
+/** Any shape's editable fields (fields that don't apply to its kind are ignored). */
+export type ShapePatch = Partial<{
+  name: string; position: Vec3; rotation: Vec3; material: Partial<Material>;
+  length: number; width: number; height: number; radius: number;
+}>;
+
+export function updateBall(scene: SceneSettings, id: string, patch: BallPatch): SceneSettings {
+  const old = scene.balls.find((b) => b.id === id);
+  if (!old) return scene;
+  const b: BallSpec = {
+    ...old,
+    ...patch,
+    radius: clamp(patch.radius ?? old.radius, LIMITS.ballRadius.min, LIMITS.ballRadius.max),
+    mass: clamp(patch.mass ?? old.mass, LIMITS.ballMass.min, LIMITS.ballMass.max),
+    restitution: clamp(patch.restitution ?? old.restitution, LIMITS.restitution.min, LIMITS.restitution.max),
+  };
+  let ball = b;
+  // A resting ball keeps touching its surface when only its radius changes.
+  if (patch.radius !== undefined && patch.position === undefined && b.radius !== old.radius) {
+    const touching = findContacts(old.position, old.radius, buildWorldParams(scene), 1e-6)[0];
+    if (touching) ball = { ...b, position: add(old.position, scale(touching.normal, b.radius - old.radius)) };
+  }
+  return constrainBalls({ ...scene, balls: scene.balls.map((x) => (x.id === id ? ball : x)) });
+}
+
+export function updateShape(scene: SceneSettings, id: string, patch: ShapePatch): SceneSettings {
+  const shapes = scene.shapes.map((s): ShapeSpec => {
+    if (s.id !== id) return s;
+    const material = { ...s.material, ...patch.material };
+    material.restitution = clamp(material.restitution, LIMITS.restitution.min, LIMITS.restitution.max);
+    material.muS = Math.max(0, material.muS);
+    material.muK = Math.max(0, material.muK);
+    const common = {
+      name: patch.name ?? s.name,
+      position: patch.position ?? s.position,
+      rotation: patch.rotation ?? s.rotation,
+      material,
+    };
+    const size = (v: number | undefined, old: number) => clamp(v ?? old, LIMITS.size.min, LIMITS.size.max);
+    if (s.kind === 'cylinder' || s.kind === 'cone') {
+      return { ...s, ...common, radius: clamp(patch.radius ?? s.radius, LIMITS.shapeRadius.min, LIMITS.shapeRadius.max), height: size(patch.height, s.height) };
+    }
+    return { ...s, ...common, length: size(patch.length, s.length), width: size(patch.width, s.width), height: size(patch.height, s.height) };
+  });
+  return constrainBalls({ ...scene, shapes });
+}
+
+export function renameObject(scene: SceneSettings, id: string, name: string): SceneSettings {
+  const n = name.trim() || id;
+  if (scene.balls.some((b) => b.id === id)) return { ...scene, balls: scene.balls.map((b) => (b.id === id ? { ...b, name: n } : b)) };
+  return updateShape(scene, id, { name: n });
+}
+
+export function updateFloor(scene: SceneSettings, patch: Partial<Material>): SceneSettings {
+  const floor = { ...scene.floor, ...patch };
+  return { ...scene, floor: { ...floor, restitution: clamp(floor.restitution, 0, 1) } };
+}
+
+/**
+ * Keep every ball's start position out of solid objects: pushed out of any
+ * shape it overlaps (along the surface normal) and never below the floor.
+ */
+export function constrainBalls(scene: SceneSettings): SceneSettings {
+  const params = buildWorldParams(scene);
+  let changed = false;
+  const balls = scene.balls.map((b) => {
+    let p = b.position;
+    for (let iter = 0; iter < 32; iter++) {
+      const hits = findContacts(p, b.radius, params, 0);
+      if (hits.length === 0) break;
+      for (const c of hits) {
+        if (c.gap + b.radius < 0) {
+          // Centre is inside the shape: lift the ball straight up (it ends up on top),
+          // rather than pushing it out through the nearest face, which may be the bottom.
+          p = vec3(p.x, p.y - c.gap, p.z);
+        } else {
+          p = add(p, scale(c.normal, -c.gap));
+        }
+      }
+    }
+    if (p === b.position) return b;
+    changed = true;
+    return { ...b, position: p };
+  });
+  return changed ? { ...scene, balls } : scene;
+}
+
+/** Compile the scene for the integrator. */
+export function buildWorldParams(scene: SceneSettings): WorldParams {
   return {
-    gravity: s.gravity,
-    ball: { mass: s.ball.mass, radius: s.ball.radius, restitution: s.ball.restitution },
-    surfaces,
-    initialPosition: constrainBallPosition(s, s.ball.position),
-    initialVelocity: s.ball.velocity,
+    gravity: scene.gravity,
+    balls: scene.balls,
+    colliders: scene.shapes.map(compileShape),
+    floor: scene.floor,
   };
 }

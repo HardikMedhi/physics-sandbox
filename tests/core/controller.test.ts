@@ -1,19 +1,19 @@
 import { describe, expect, it } from 'vitest';
 import { MIN_DT, SimulationController } from '../../src/sim/controller';
-import { makeParams } from './helpers';
+import { BALL, makeParams } from './helpers';
 
-const spec = { magnitude: 2, azimuthDeg: 0, elevationDeg: 0, duration: 1 };
+const spec = { bodyId: BALL, magnitude: 2, azimuthDeg: 0, elevationDeg: 0, duration: 1 };
 
 describe('SimulationController', () => {
   it('seeks forward by computing, and back by indexing', () => {
     const sim = new SimulationController(makeParams(), 0.01, 10);
     sim.applyForce(spec);
     sim.seek(2);
-    const x2 = sim.currentSample().pos.x;
+    const x2 = sim.currentSample(BALL)!.pos.x;
     sim.seek(1);
-    expect(sim.history.length).toBe(201);
+    expect(sim.historyOf(BALL)!.length).toBe(201);
     sim.seek(2);
-    expect(sim.currentSample().pos.x).toBe(x2);
+    expect(sim.currentSample(BALL)!.pos.x).toBe(x2);
   });
 
   it('applying a force after rewinding discards the old future', () => {
@@ -21,7 +21,7 @@ describe('SimulationController', () => {
     sim.seek(3);
     sim.seek(1);
     sim.applyForce(spec);
-    expect(sim.history.length).toBe(101);
+    expect(sim.historyOf(BALL)!.length).toBe(101);
     expect(sim.schedule[0].start).toBeCloseTo(1, 12);
   });
 
@@ -40,7 +40,7 @@ describe('SimulationController', () => {
     sim.reset();
     expect(sim.schedule.length).toBe(0);
     expect(sim.time).toBe(0);
-    expect(sim.history.length).toBe(1);
+    expect(sim.historyOf(BALL)!.length).toBe(1);
   });
 
   it('tick advances the playhead while playing and pauses at the end', () => {

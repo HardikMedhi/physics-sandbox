@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { World, directionFromAngles } from '../../src/core';
+import { World, directionFromAngles, vec3 } from '../../src/core';
 import { G, R, TOP, force, makeParams } from './helpers';
 
 function run(world: World, seconds: number) {
   const n = Math.round(seconds / world.dt);
-  let s = world.sample();
-  for (let i = 0; i < n; i++) s = world.advance();
+  let s = world.samples()[0];
+  for (let i = 0; i < n; i++) s = world.advance()[0];
   return s;
 }
 
@@ -67,7 +67,7 @@ describe('friction', () => {
     let s = afterPush;
     let stopTime = NaN;
     while (s.t < 0.1 + 2 * expectedStop) {
-      s = w.advance();
+      s = w.advance()[0];
       if (Number.isNaN(stopTime) && s.vel.x === 0) stopTime = s.t - 0.1;
     }
     expect(stopTime).toBeGreaterThan(0);
@@ -82,12 +82,12 @@ describe('leaving the table', () => {
     const dt = 0.0005;
     const v = 1;
     // Start right at the edge moving outward on a frictionless table.
-    const params = { ...makeParams({ tableHalfX: 0.5 }), initialPosition: { x: 0.5, y: TOP + R, z: 0 } };
+    const params = makeParams({ tableHalfX: 0.5, position: vec3(0.5, TOP + R, 0) });
     const w = new World(params, [force(v / 0.001, 0, 0.001)], dt);
-    let s = w.sample();
+    let s = w.samples()[0];
     let landed = NaN;
     while (s.t < 2) {
-      s = w.advance();
+      s = w.advance()[0];
       if (Number.isNaN(landed) && s.pos.y <= R + 1e-12) landed = s.t;
     }
     const h = TOP;

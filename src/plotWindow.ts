@@ -10,7 +10,9 @@ import { h } from './ui/dom';
 import { PlotChart } from './ui/plotChart';
 
 const root = document.getElementById('plot-root')!;
-const q = new URLSearchParams(location.search).get('q') as Quantity | null;
+const params = new URLSearchParams(location.search);
+const q = params.get('q') as Quantity | null;
+const ballId = params.get('ball') ?? 'ball-1';
 let host: Window['physicsSandbox'];
 try {
   host = window.opener?.physicsSandbox;
@@ -23,14 +25,15 @@ if (!host || !q || !(q in QUANTITIES)) {
 } else {
   const sim = host.sim;
   const info = QUANTITIES[q];
-  document.title = `${info.label} vs time · Physics Sandbox`;
+  const ballName = host.editor.nameOf(ballId);
+  document.title = `${info.label} · ${ballName} · Physics Sandbox`;
   const time = h('span', { class: 'time-readout' });
-  const header = h('header', { class: 'plot-window-header' }, h('h1', { text: `${info.label} vs time` }), time);
+  const header = h('header', { class: 'plot-window-header' }, h('h1', { text: `${info.label} vs time · ${ballName}` }), time);
   const body = h('div', { class: 'plot-body' });
   root.append(header, body);
 
   const legendHeight = () => (body.querySelector('.u-legend') as HTMLElement | null)?.offsetHeight ?? 56;
-  const chart = new PlotChart(sim, q, body, () => Math.max(160, window.innerHeight - header.offsetHeight - legendHeight() - 24));
+  const chart = new PlotChart(sim, q, body, () => Math.max(160, window.innerHeight - header.offsetHeight - legendHeight() - 24), () => sim.historyOf(ballId));
   window.addEventListener('resize', () => chart.resize());
   requestAnimationFrame(() => chart.resize()); // legend height is known after first layout
 

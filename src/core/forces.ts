@@ -20,10 +20,10 @@ export function appliedForceVector(f: AppliedForce): Vec3 {
   return scale(directionFromAngles(f.azimuthDeg, f.elevationDeg), f.magnitude);
 }
 
-/** Sum of all applied forces active at time t. */
-export function totalAppliedForce(schedule: readonly AppliedForce[], t: number): Vec3 {
+/** Sum of all applied forces on one ball active at time t. */
+export function totalAppliedForce(schedule: readonly AppliedForce[], t: number, bodyId: string): Vec3 {
   let total = ZERO;
-  for (const f of schedule) if (isActive(f, t)) total = add(total, appliedForceVector(f));
+  for (const f of schedule) if (f.bodyId === bodyId && isActive(f, t)) total = add(total, appliedForceVector(f));
   return total;
 }
 

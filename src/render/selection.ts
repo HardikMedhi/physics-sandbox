@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
 import type { CameraRig } from './camera';
 
-export type TransformMode = 'translate' | 'scale';
+export type TransformMode = 'translate' | 'rotate' | 'scale';
 
 /** How the selected object may be transformed with the gizmo. */
 export interface TransformOptions {
@@ -44,7 +44,7 @@ export class SelectionTool {
     scene: THREE.Scene,
     private readonly pickables: () => THREE.Object3D[],
   ) {
-    this.box = new THREE.BoxHelper(new THREE.Object3D(), 0x2f6fde);
+    this.box = new THREE.BoxHelper(new THREE.Object3D(), 0xff9f43); // Blender-like orange selection
     this.box.visible = false;
     (this.box.material as THREE.LineBasicMaterial).depthTest = false;
     this.box.renderOrder = 9;
@@ -95,6 +95,20 @@ export class SelectionTool {
 
   get isDragging(): boolean {
     return this.transform.dragging;
+  }
+
+  get selectedObject(): THREE.Object3D | null {
+    return this.selected;
+  }
+
+  /** Transform modes available for the current selection. */
+  get availableModes(): readonly TransformMode[] {
+    return this.options?.modes ?? [];
+  }
+
+  /** Id of the object being dragged with the gizmo, if any. */
+  get draggingId(): string | null {
+    return this.transform.dragging ? this.selectedId : null;
   }
 
   /** Highlight an object and attach the gizmo if options allow transforming it. */

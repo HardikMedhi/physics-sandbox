@@ -327,6 +327,57 @@ entry. \texttt{History} gained \texttt{ke}, \texttt{pe}, \texttt{te} columns.
 each frame. The shadow map also has a small depth and normal bias against self-shadowing stripes. See the
 \emph{Math Notes} for why the original two-triangle plane shimmered.
 
+\section{Milestone 3: multiple objects and the new interface}
+
+\subsection{Core}
+\begin{center}
+\begin{tabular}{@{}lp{0.58\textwidth}@{}}
+\toprule
+Module & Role \\ \midrule
+\texttt{core/types.ts} & \texttt{BallSpec}, \texttt{ShapeSpec} (a union of table, box, cylinder, cone and incline),
+  \texttt{Material}, \texttt{Collider}. \texttt{WorldParams} now holds lists of balls and compiled colliders. \\
+\texttt{core/sdf.ts}, \texttt{core/mat3.ts} & exact distance functions, and Euler-angle rotation matrices matching three.js. \\
+\texttt{core/shapes.ts} & per-kind local SDF, bounding extents, \texttt{compileShape()} $\to$ \texttt{Collider}; table leg
+  layout shared with rendering. \\
+\texttt{core/contact.ts} & \texttt{findContacts()} (floor and colliders, with bounding-sphere rejection) and
+  \texttt{contactForces()} for any normal direction. \\
+\texttt{core/dynamics.ts} & \texttt{integrateBall}, \texttt{resolveSurfaces} (impacts), \texttt{resolveBallPairs},
+  \texttt{stepWorld}, \texttt{substepCount}. \\
+\texttt{core/world.ts} & many balls, sub-steps, \texttt{samples()} returns one sample per ball. \\
+\texttt{core/scene.ts} & \texttt{SceneSettings} \{gravity, floor, balls, shapes\}; \texttt{addObject} with per-kind
+  limits (\texttt{MAX\_COUNT}), \texttt{removeObject}, \texttt{updateBall/Shape}, \texttt{findFreeSpot}, and
+  \texttt{constrainBalls}, which lifts a ball out of any solid. \\ \bottomrule
+\end{tabular}
+\end{center}
+Applied forces carry a \texttt{bodyId}. \texttt{SimulationController} keeps one \texttt{History} per ball
+(\texttt{historyOf(id)}, \texttt{currentSample(id)}, \texttt{currentForces(id)}) and drops forces of removed balls.
+
+\paragraph{Ready for dynamic shapes.} A shape is already a body with a position, an orientation and a material; making it
+dynamic means adding mass, inertia and velocity and moving it in \texttt{stepWorld}. The contact code only needs the
+shape's SDF, which stays the same.
+
+\subsection{Editor and rendering}
+\texttt{SceneEditor} tracks the selection and the \emph{focused ball} (the one forces and plots refer to), and offers
+\texttt{add}, \texttt{remove}, \texttt{rename} and \texttt{updateBall/Shape/Floor}. \texttt{render/objects.ts} builds
+meshes per kind (\texttt{ShapeObject}, \texttt{BallObject}); \texttt{Viewport.syncScene()} creates, updates and
+removes them to match the scene. The gizmo gained a rotate mode for shapes, and scale releases are converted into
+dimensions (radius from the average x/z scale for cylinders and cones).
+
+\subsection{User interface}
+The layout follows Blender, with Universe-Sandbox-style overlays:
+\begin{itemize}
+  \item a menu bar (\texttt{ui/menuBar.ts}): File, Add (with counts and limits; \texttt{Shift+A}), View and Help (controls
+        dialog, PDFs);
+  \item a right-hand dock (\texttt{ui/dock.ts}): the scene outliner, plus a Properties editor with
+        \emph{Object}, \emph{Force} and \emph{Plots} tabs;
+  \item inside the 3D view, translucent overlays: the tool strip (move G, rotate R, scale T, frame, follow), view
+        buttons, HUD, axis gizmo and arrow legend;
+  \item a single-row timeline with icon buttons;
+  \item a dark theme only, with all colours as CSS custom properties, and an icon set of inline SVGs (\texttt{ui/icons.ts}).
+\end{itemize}
+On phones the 3D view fills the screen and the dock becomes a slide-up sheet. It opens when something is selected and
+closes when the 3D view is touched.
+
 \section*{Changelog}
 \begin{itemize}
   \item \textbf{Milestone 1} --- project scaffold, physics core, controller/timeline, three.js
@@ -338,6 +389,8 @@ each frame. The shadow map also has a small depth and normal bias against self-s
         and committed instead of built in CI, to keep deployments fast).
   \item \textbf{Milestone 2} --- selectable/editable objects (outliner, inspector, move/scale gizmo), bounciness,
         energy plot, floor shimmer fix.
+  \item \textbf{Milestone 3} --- many balls and static shapes (SDF colliders), Add menu with limits, redesigned dark
+        Blender/Universe-Sandbox-style interface.
 \end{itemize}
 
 \printbibliography
