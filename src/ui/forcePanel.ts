@@ -1,4 +1,4 @@
-import { type AppliedForce, type Vec3, appliedForceVector, directionFromAngles, isActive, scale } from '../core';
+import { type AppliedForce, type AppliedForceSpec, type Vec3, appliedForceVector, directionFromAngles, isActive, scale } from '../core';
 import type { SimulationController } from '../sim/controller';
 import { MIN_DT } from '../sim/controller';
 import { fmt, h, numberField, panel } from './dom';
@@ -24,6 +24,9 @@ export interface ForceTarget {
   /** the ball forces are applied to */
   target: () => { id: string; name: string };
   nameOf: (id: string) => string;
+  /** apply / remove a force (through the editor, so it can be undone) */
+  apply: (spec: AppliedForceSpec) => void;
+  remove: (id: string) => void;
 }
 
 const RAD = 180 / Math.PI;
@@ -98,7 +101,7 @@ export function createForcePanel(
 
   function apply(): void {
     if (magnitude.value <= 0) return;
-    sim.applyForce({
+    who.apply({
       bodyId: who.target().id,
       magnitude: magnitude.value,
       azimuthDeg: azimuth.value,
@@ -118,7 +121,7 @@ export function createForcePanel(
           h('span', {
             text: `${who.nameOf(f.bodyId)}: ${fmt(f.magnitude, 2)} N (${fmt(v.x, 2)}, ${fmt(v.y, 2)}, ${fmt(v.z, 2)}) · ${fmt(f.start, 3)}–${fmt(f.start + f.duration, 3)} s`,
           }),
-          h('button', { type: 'button', class: 'icon', title: 'Remove force (re-simulates from t = 0)', text: '×', onclick: () => sim.removeForce(f.id) }),
+          h('button', { type: 'button', class: 'icon', title: 'Remove force (re-simulates from t = 0)', text: '×', onclick: () => who.remove(f.id) }),
         );
       }),
     );
@@ -146,7 +149,7 @@ export function createForcePanel(
   renderList();
   renderApplyLabel();
 
-  const hint = h('p', { class: 'muted small', text: 'Drag the orange handle at the arrow tip in the 3D view to set the force. It moves in the plane facing the camera (Top view = horizontal pushes); hold Shift to stay horizontal.' });
+  const hint = h('p', { class: 'muted small', text: 'Drag the orange handle at the arrow tip in the 3D view to set the force; it moves in the plane facing the camera (Top view = horizontal pushes). Hold Ctrl to snap to the nearest axis (0.5 N steps), Shift for fine control.' });
   const refreshTarget = () => {
     targetLabel.replaceChildren(h('span', { class: 'muted', text: 'Applies to' }), h('strong', { text: who.target().name }));
     renderApplyLabel();

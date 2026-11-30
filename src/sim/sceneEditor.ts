@@ -1,4 +1,6 @@
 import {
+  type AppliedForce,
+  type AppliedForceSpec,
   type BallPatch,
   DEFAULT_SCENE,
   type Material,
@@ -28,7 +30,18 @@ export interface EditorEvents extends Record<string, unknown> {
   selection: SelectionId | null;
   /** the ball that forces, plots and the readout refer to */
   focus: string;
+  /** undo/redo availability changed */
+  history: void;
 }
+
+/** Everything undo/redo restores: the scene and the applied forces. Both are immutable values. */
+interface Snapshot {
+  readonly scene: SceneSettings;
+  readonly schedule: readonly AppliedForce[];
+}
+
+/** Maximum number of undo steps kept. */
+export const UNDO_LIMIT = 50;
 
 /**
  * Owns the editable scene, the selection and the focused ball. Every edit is
@@ -40,6 +53,10 @@ export class SceneEditor {
   private _scene: SceneSettings;
   private _selection: SelectionId | null = null;
   private _focus: string;
+  private past: Snapshot[] = [];
+  private future: Snapshot[] = [];
+  /** state before an ongoing gizmo drag (the whole drag becomes one undo step) */
+  private batch: Snapshot | null = null;
 
   constructor(
     private readonly sim: SimulationController,
@@ -94,6 +111,56 @@ export class SceneEditor {
   beginDirectEdit(): void {
     this.sim.pause();
     this.sim.seek(0);
+    this.batch = this.snapshot();
+  }
+
+  /** The drag ended: record it as a single undo step. */
+  endDirectEdit(): void {
+    const before = this.batch;
+    this.batch = null;
+    if (before && (before.scene !== this._scene || before.schedule !== this.sim.schedule)) this.record(before);
+  }
+
+  // ---- undo / redo -------------------------------------------------------------
+  get canUndo(): boolean {
+    return this.past.length > 0;
+  }
+
+  get canRedo(): boolean {
+    return this.future.length > 0;
+  }
+
+  undo(): void {
+    const s = this.past.pop();
+    if (!s) return;
+    this.future.push(this.snapshot());
+    this.restore(s);
+  }
+
+  redo(): void {
+    const s = this.future.pop();
+    if (!s) return;
+    this.past.push(this.snapshot());
+    this.restore(s);
+  }
+
+  // ---- forces (undoable) ----------------------------------------------------------
+  applyForce(spec: AppliedForceSpec): void {
+    const before = this.snapshot();
+    if (this.sim.applyForce(spec)) this.record(before);
+  }
+
+  removeForce(id: string): void {
+    const before = this.snapshot();
+    this.sim.removeForce(id);
+    this.record(before);
+  }
+
+  /** Remove all forces and return to t = 0 (undoable). */
+  resetSimulation(): void {
+    const before = this.snapshot();
+    this.sim.reset();
+    if (before.schedule.length > 0) this.record(before);
   }
 
   /** Add an object near `at`; selects it. Returns false when the limit is reached. */
@@ -148,16 +215,45 @@ export class SceneEditor {
 
   /** Back to the starting scene (one table, one ball), no forces, t = 0. */
   newScene(): void {
+    const before = this.snapshot();
     this.select(null);
     this.sim.reset();
-    this.commit(DEFAULT_SCENE);
+    this.commit(DEFAULT_SCENE, false);
+    this.record(before);
     this._focus = DEFAULT_SCENE.balls[0].id;
     this.events.emit('focus', this._focus);
   }
 
-  private commit(next: SceneSettings): void {
+  private snapshot(): Snapshot {
+    return { scene: this._scene, schedule: this.sim.schedule };
+  }
+
+  private record(before: Snapshot): void {
+    if (this.batch) return; // inside a drag: recorded once at the end
+    this.past.push(before);
+    if (this.past.length > UNDO_LIMIT) this.past.shift();
+    this.future = [];
+    this.events.emit('history', undefined);
+  }
+
+  private restore(s: Snapshot): void {
+    this._scene = s.scene;
+    this.sim.restore(buildWorldParams(s.scene), s.schedule);
+    this.events.emit('scene', s.scene);
+    if (this._selection && !this.kindOf(this._selection)) this.select(null);
+    if (!s.scene.balls.some((b) => b.id === this._focus)) {
+      this._focus = s.scene.balls[0].id;
+      this.events.emit('focus', this._focus);
+    }
+    this.events.emit('history', undefined);
+  }
+
+  private commit(next: SceneSettings, record = true): void {
+    if (next === this._scene) return;
+    const before = this.snapshot();
     this._scene = next;
     this.sim.setParams(buildWorldParams(next));
     this.events.emit('scene', next);
+    if (record) this.record(before);
   }
 }

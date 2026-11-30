@@ -378,6 +378,39 @@ The layout follows Blender, with Universe-Sandbox-style overlays:
 On phones the 3D view fills the screen and the dock becomes a slide-up sheet. It opens when something is selected and
 closes when the 3D view is touched.
 
+\section{Milestone 3.1: undo/redo, snapping, drag speed}
+
+\subsection{Undo and redo}
+The whole editable state is two \emph{immutable} values: the \texttt{SceneSettings} and the force schedule. A snapshot is
+therefore just a pair of references, with no copying, and \texttt{SceneEditor} keeps two stacks:
+\begin{itemize}
+  \item every edit (\texttt{commit}), force application or removal, reset and new scene pushes the state \emph{before}
+        the edit onto \texttt{past} (at most \texttt{UNDO\_LIMIT} $=50$ entries) and clears \texttt{future};
+  \item \texttt{undo()} moves the current state to \texttt{future} and restores the last entry of \texttt{past};
+        \texttt{redo()} does the reverse. Restoring calls \texttt{SimulationController.restore(params, schedule)}, which
+        re-simulates once;
+  \item a gizmo drag produces dozens of edits. \texttt{beginDirectEdit()} remembers the state at the start, edits during the
+        drag are not recorded, and \texttt{endDirectEdit()} records one step;
+  \item selection and camera are not part of the history (as in most editors). If an undo removes the selected object,
+        the selection is cleared.
+\end{itemize}
+Shortcuts: Ctrl/\,Cmd+Z, Ctrl/\,Cmd+Shift+Z and Ctrl/\,Cmd+Y. They are ignored while a text field has focus, so fields keep
+their own undo. An Edit menu and two buttons in the menu bar show the same actions and grey out when unavailable.
+
+\subsection{Modifier keys}
+Following Blender: Ctrl (Cmd on macOS) snaps, and Shift gives precision (10$\times$ slower). The constants and pure helpers live
+in \texttt{sim/snapping.ts} (unit-tested). \texttt{SelectionTool.processDrag()} post-processes every
+\texttt{objectChange} from TransformControls, as described in the \emph{Math Notes}. It reads the modifiers from pointer
+and keyboard events, captured before the gizmo sees them, so that they can change mid-drag. Size snapping needs the object's
+real dimensions, so it is a per-selection callback (\texttt{TransformOptions.snapScale}) supplied by \texttt{main.ts}. The
+force handle uses the same increments and snaps to the nearest axis. The former ``Shift keeps the force horizontal'' rule was
+dropped in favour of this consistent scheme. The camera's fly keys now ignore Shift and Ctrl, so that Shift+A and similar
+shortcuts no longer nudge the camera.
+
+\subsection{Drag-speed preference}
+View $\to$ Gizmo drag speed (Slow / Normal / Fast) sets \texttt{SelectionTool.speed}. The choice is a per-viewer
+convenience, so it is kept in \texttt{localStorage}, wrapped in \texttt{try} so that the app still works where storage is blocked.
+
 \section*{Changelog}
 \begin{itemize}
   \item \textbf{Milestone 1} --- project scaffold, physics core, controller/timeline, three.js
@@ -391,6 +424,8 @@ closes when the 3D view is touched.
         energy plot, floor shimmer fix.
   \item \textbf{Milestone 3} --- many balls and static shapes (SDF colliders), Add menu with limits, redesigned dark
         Blender/Universe-Sandbox-style interface.
+  \item \textbf{Milestone 3.1} --- undo/redo (50 steps, drags batched), Ctrl snapping and Shift precision for move, rotate,
+        scale and the force arrow, slower bounded dragging with a speed preference.
 \end{itemize}
 
 \printbibliography

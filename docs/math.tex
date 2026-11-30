@@ -259,6 +259,53 @@ $\vect{x}_k = \vect{x}_0 + s\sqrt{k}\,(\cos k\varphi_g, \sin k\varphi_g)$, with 
 whose footprint circle does not overlap any other object's. The golden angle spreads the points evenly over a disc
 without radial lines~\cite{vogel1979}.
 
+\section{Milestone 3.1: mapping pointer motion to object motion}
+
+\subsection{Why dragging felt too fast}
+The move gizmo turns the 2D pointer into a 3D position by intersecting the pointer's ray with a plane through the
+object. When that plane (or the dragged axis) is seen almost edge-on, the intersection point runs off very quickly: if
+$\alpha$ is the angle between the view ray and the plane, a pointer step $\delta$ moves the intersection by roughly
+$\delta/\sin\alpha$, which is unbounded as $\alpha\to0$. Each drag step is now limited to what the pointer actually moved on
+screen:
+\begin{equation}
+  |\Delta\vect{x}| \le 1.5\, n_\text{px}\, w,\qquad w = \frac{2D\tan(\varphi/2)}{H_\text{px}} \ \text{(perspective)},\quad
+  w = \frac{y_\text{top}-y_\text{bottom}}{\text{zoom}\;H_\text{px}}\ \text{(orthographic)},
+\end{equation}
+where $n_\text{px}$ is the pointer movement in pixels, $w$ the size of one pixel at the object's distance $D$, $\varphi$
+the vertical field of view and $H_\text{px}$ the view height in pixels. The step is then multiplied by the drag speed
+$s\in\{0.35, 0.6, 1\}$ (Slow / Normal / Fast; Normal by default).
+
+\subsection{Incremental (relative) dragging}
+The gizmo reports an \emph{absolute} transform measured from the start of the drag. The sandbox instead applies the
+\emph{change} since the previous pointer event, scaled by $k = s\cdot(0.1 \text{ if Shift else } 1)$:
+\[
+  \vect{x}_{i+1} = \vect{x}_i + k\,(\vect{x}^\text{raw}_{i+1} - \vect{x}^\text{raw}_i).
+\]
+Because only increments are scaled, pressing or releasing Shift in the middle of a drag never makes the object jump. For
+rotations the increment is a quaternion $\Delta q = q^\text{raw}_{i+1}(q^\text{raw}_i)^{-1}$. It is converted to an
+axis $\unitv{u}$ and an angle $\theta = 2\arccos(\Delta q_w)$, and the scaled rotation
+$(\cos\tfrac{k\theta}{2}, \unitv{u}\sin\tfrac{k\theta}{2})$ is applied. Scale factors are treated additively in the same way.
+
+\subsection{Snapping}
+With Ctrl held, the \emph{result} (not the accumulated unsnapped value) is rounded to the nearest multiple of an
+increment $\Delta$: $x \mapsto \Delta\,\mathrm{round}(x/\Delta)$. Releasing Ctrl continues smoothly from the unsnapped
+value. The increments are:
+\begin{center}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+& Ctrl & Ctrl + Shift \\ \midrule
+position (only the axes being dragged) & \SI{0.1}{m} & \SI{0.01}{m} \\
+rotation (each Euler angle) & \ang{15} & \ang{5} \\
+lengths, widths, heights, radii of shapes & \SI{0.05}{m} & \SI{0.01}{m} \\
+ball radius & \SI{0.01}{m} & \SI{0.005}{m} \\
+force magnitude & \SI{0.5}{N} & \SI{0.1}{N} \\ \bottomrule
+\end{tabular}
+\end{center}
+Snapping a size is done on the \emph{real dimension}, so for a scale factor $f$ and original length $L$ the factor
+becomes $f' = \Delta\,\mathrm{round}(Lf/\Delta)/L$. A force is snapped to the coordinate axis with the largest
+absolute component $|F_i|$, keeping its sign, i.e.\ the axis $\unitv{e}$ that maximises $|\vect{F}\cdot\unitv{e}|$, which
+is the axis making the smallest angle with $\vect{F}$.
+
 \section*{Changelog}
 \begin{itemize}
   \item \textbf{Milestone 1} --- semi-implicit Euler, friction regularisation, landing snap,
@@ -270,6 +317,7 @@ without radial lines~\cite{vogel1979}.
         floating-point analysis of the floor shimmer.
   \item \textbf{Milestone 3} --- signed distance fields, gradient normals, rotated shapes, sequential multi-contact,
         sub-stepping, golden-angle placement.
+  \item \textbf{Milestone 3.1} --- bounded and incremental drag mapping, precision factor, snapping rules.
 \end{itemize}
 
 \printbibliography

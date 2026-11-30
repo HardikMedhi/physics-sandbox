@@ -15,11 +15,11 @@ function isTyping(target: EventTarget | null): boolean {
  * step size dt (with a minimum) and simulated duration.
  * Keys: Space = play/pause, ←/→ = step.
  */
-export function createTimeline(container: HTMLElement, sim: SimulationController): void {
+export function createTimeline(container: HTMLElement, sim: SimulationController, onReset: () => void = () => sim.reset()): void {
   const btn = (name: Parameters<typeof icon>[0], label: string, onclick: () => void, cls = 'icon-btn') =>
     h('button', { type: 'button', class: cls, title: label, 'aria-label': label, onclick }, icon(name, 16));
   const playBtn = h('button', { type: 'button', class: 'play-btn', title: 'Play / pause (Space)', onclick: () => sim.togglePlay() });
-  const resetBtn = btn('reset', 'Reset: remove all forces and return to t = 0', () => sim.reset());
+  const resetBtn = btn('reset', 'Reset: remove all forces and return to t = 0', onReset);
   const backBtn = btn('stepBack', 'Step back one dt (←)', () => sim.stepBack());
   const fwdBtn = btn('stepForward', 'Step forward one dt (→)', () => sim.stepForward());
 

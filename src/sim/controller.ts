@@ -165,6 +165,16 @@ export class SimulationController {
     this.events.emit('config', undefined);
   }
 
+  /** Restore a scene and force schedule together (undo/redo). Re-simulates from t = 0. */
+  restore(params: WorldParams, schedule: readonly AppliedForce[]): void {
+    this._params = params;
+    const ids = new Set(params.balls.map((b) => b.id));
+    this._schedule = schedule.filter((f) => ids.has(f.bodyId));
+    this.recompute();
+    this.events.emit('schedule', this._schedule);
+    this.events.emit('config', undefined);
+  }
+
   setDt(dt: number): void {
     const t = this.time;
     this._dt = clampDt(dt);

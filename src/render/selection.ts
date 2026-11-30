@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { TransformControls } from 'three/addons/controls/TransformControls.js';
+import { type Modifiers, dragFactor, snapIncrement, snapTo } from '../sim/snapping';
 import type { CameraRig } from './camera';
 
 export type TransformMode = 'translate' | 'rotate' | 'scale';
@@ -11,6 +12,23 @@ export interface TransformOptions {
   translateY: boolean;
   /** force equal scale on all axes (a sphere stays a sphere) */
   uniformScale: boolean;
+  /** snap a scale (in place) so the object's real dimensions land on increments */
+  snapScale?: (scale: THREE.Vector3, m: Modifiers) => void;
+}
+
+const DEG = Math.PI / 180;
+/** A single drag step may move the object at most this many times the pointer's on-screen movement. */
+const MAX_SCREEN_RATIO = 1.5;
+
+/** Raw gizmo transform at the previous pointer event, and our processed (accumulated) transform. */
+interface DragState {
+  rawPos: THREE.Vector3;
+  rawQuat: THREE.Quaternion;
+  rawScale: THREE.Vector3;
+  pos: THREE.Vector3;
+  quat: THREE.Quaternion;
+  scale: THREE.Vector3;
+  pointer: { x: number; y: number };
 }
 
 const CLICK_PX = 5;
@@ -37,6 +55,11 @@ export class SelectionTool {
   private _mode: TransformMode = 'translate';
   private downAt: { x: number; y: number } | null = null;
   private transformUsed = false;
+  private pointer = { x: 0, y: 0 };
+  private mods: Modifiers = { snap: false, precise: false };
+  private drag: DragState | null = null;
+  /** Fraction of the pointer movement applied to the object (drag-speed preference). */
+  speed = 0.6;
 
   constructor(
     private readonly rig: CameraRig,
@@ -58,24 +81,36 @@ export class SelectionTool {
       if (!this.selected || !this.selectedId) return;
       if (dragging) {
         this.transformUsed = true;
+        const o = this.selected;
+        this.drag = {
+          rawPos: o.position.clone(), rawQuat: o.quaternion.clone(), rawScale: o.scale.clone(),
+          pos: o.position.clone(), quat: o.quaternion.clone(), scale: o.scale.clone(),
+          pointer: { ...this.pointer },
+        };
         this.onTransformStart(this.selectedId, this._mode);
       } else {
+        this.drag = null;
         this.onTransformEnd(this.selectedId, this.selected, this._mode);
       }
     });
     tc.addEventListener('objectChange', () => {
       if (!this.selected || !this.selectedId) return;
-      if (this._mode === 'scale' && this.options?.uniformScale) {
-        // Use whichever axis the user changed most for all three.
-        const s = this.selected.scale;
-        const k = [s.x, s.y, s.z].reduce((a, b) => (Math.abs(b - 1) > Math.abs(a - 1) ? b : a));
-        s.setScalar(k);
-      }
+      if (this.drag) this.processDrag(this.selected, this.drag);
       this.onTransformChange(this.selectedId, this.selected, this._mode);
     });
     scene.add(tc.getHelper());
     this.transform = tc;
 
+    // Track the pointer and modifier keys before the gizmo handles the event (capture phase).
+    const track = (e: PointerEvent) => {
+      this.pointer = { x: e.clientX, y: e.clientY };
+      this.mods = { snap: e.ctrlKey || e.metaKey, precise: e.shiftKey };
+    };
+    dom.addEventListener('pointermove', track, { capture: true });
+    dom.addEventListener('pointerdown', track, { capture: true });
+    const keys = (e: KeyboardEvent) => (this.mods = { snap: e.ctrlKey || e.metaKey, precise: e.shiftKey });
+    window.addEventListener('keydown', keys);
+    window.addEventListener('keyup', keys);
     dom.addEventListener('pointerdown', (e) => {
       this.downAt = e.button === 0 ? { x: e.clientX, y: e.clientY } : null;
     });
@@ -141,6 +176,81 @@ export class SelectionTool {
   update(): void {
     if (this.transform.camera !== this.rig.camera) this.transform.camera = this.rig.camera;
     if (this.box.visible && this.selected) this.box.setFromObject(this.selected);
+  }
+
+  /** World units per screen pixel at a point (for limiting how far one drag step may move). */
+  private worldPerPixel(p: THREE.Vector3): number {
+    const cam = this.rig.camera;
+    const h = Math.max(1, this.dom.clientHeight);
+    if ((cam as THREE.OrthographicCamera).isOrthographicCamera) {
+      const o = cam as THREE.OrthographicCamera;
+      return (o.top - o.bottom) / o.zoom / h;
+    }
+    const fov = ((cam as THREE.PerspectiveCamera).fov * Math.PI) / 180;
+    return (2 * cam.position.distanceTo(p) * Math.tan(fov / 2)) / h;
+  }
+
+  /**
+   * Turn the gizmo's raw transform into the applied one. Works incrementally
+   * (per pointer event) so pressing or releasing Shift mid-drag never jumps:
+   *  - each step is limited to MAX_SCREEN_RATIO × the pointer's on-screen
+   *    movement (an axis pointing almost at the camera otherwise makes tiny
+   *    mouse movements produce huge jumps), then scaled by the drag speed and,
+   *    with Shift, by the precision factor;
+   *  - with Ctrl the result is snapped (grid position, angle steps, sizes).
+   */
+  private processDrag(o: THREE.Object3D, d: DragState): void {
+    const m = this.mods;
+    const k = dragFactor(this.speed, m);
+    const pixels = Math.hypot(this.pointer.x - d.pointer.x, this.pointer.y - d.pointer.y);
+    d.pointer = { ...this.pointer };
+
+    if (this._mode === 'translate') {
+      const step = o.position.clone().sub(d.rawPos);
+      d.rawPos.copy(o.position);
+      const max = pixels * this.worldPerPixel(d.pos) * MAX_SCREEN_RATIO;
+      if (step.length() > max) step.setLength(max);
+      d.pos.addScaledVector(step, k);
+      const out = d.pos.clone();
+      if (m.snap) {
+        const inc = snapIncrement('move', m);
+        const axis = this.transform.axis ?? 'XYZ';
+        if (axis.includes('X')) out.x = snapTo(out.x, inc);
+        if (axis.includes('Y')) out.y = snapTo(out.y, inc);
+        if (axis.includes('Z')) out.z = snapTo(out.z, inc);
+      }
+      o.position.copy(out);
+    } else if (this._mode === 'rotate') {
+      // The gizmo rotates in world space: q = Δq · q_prev.
+      const dq = o.quaternion.clone().multiply(d.rawQuat.clone().invert()).normalize();
+      d.rawQuat.copy(o.quaternion);
+      if (dq.w < 0) dq.set(-dq.x, -dq.y, -dq.z, -dq.w);
+      const angle = 2 * Math.acos(Math.min(1, dq.w));
+      if (angle > 1e-9) {
+        const axis = new THREE.Vector3(dq.x, dq.y, dq.z).normalize();
+        d.quat.premultiply(new THREE.Quaternion().setFromAxisAngle(axis, angle * k));
+      }
+      o.quaternion.copy(d.quat);
+      if (m.snap) {
+        const inc = snapIncrement('rotate', m);
+        const e = new THREE.Euler().setFromQuaternion(d.quat, 'XYZ');
+        o.rotation.set(snapTo(e.x / DEG, inc) * DEG, snapTo(e.y / DEG, inc) * DEG, snapTo(e.z / DEG, inc) * DEG, 'XYZ');
+      }
+    } else {
+      const step = o.scale.clone().sub(d.rawScale);
+      d.rawScale.copy(o.scale);
+      d.scale.addScaledVector(step, k);
+      d.scale.max(new THREE.Vector3(0.01, 0.01, 0.01));
+      const out = d.scale.clone();
+      if (this.options?.uniformScale) {
+        // Use whichever axis the user changed most for all three.
+        const s = [out.x, out.y, out.z].reduce((a, b) => (Math.abs(b - 1) > Math.abs(a - 1) ? b : a));
+        out.setScalar(s);
+        d.scale.setScalar(s);
+      }
+      if (m.snap) this.options?.snapScale?.(out, m);
+      o.scale.copy(out);
+    }
   }
 
   private applyMode(): void {

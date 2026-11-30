@@ -126,11 +126,14 @@ const SHORTCUTS: [string, string][] = [
   ['Select', 'Click an object · Esc deselects'],
   ['Add object', 'Shift+A'],
   ['Move / rotate / scale', 'G / R / T, then drag the gizmo handles'],
+  ['Snap while dragging', 'Hold Ctrl (⌘): 0.1 m grid · 15° · 0.05 m sizes · force to nearest axis, 0.5 N'],
+  ['Precision while dragging', 'Hold Shift: 10× slower (with Ctrl: finer snapping 0.01 m · 5° · 0.1 N)'],
+  ['Undo / redo', 'Ctrl+Z · Ctrl+Shift+Z or Ctrl+Y (last 50 steps)'],
   ['Delete selected', 'Delete'],
   ['Views', '1 front · 3 side · 7 top · 0 perspective (Ctrl = opposite) · 5 ortho'],
   ['Frame selection · follow ball · home', '. (period) · F · Home'],
   ['Fly the camera', 'W A S D, Q / E down / up'],
-  ['Force arrow', 'Drag the orange tip (Shift = horizontal); hover arrows for values'],
+  ['Force arrow', 'Drag the orange tip; hover any arrow for its values'],
   ['Time', 'Space play/pause · ← → step'],
 ];
 

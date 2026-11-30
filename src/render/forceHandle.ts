@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { PRECISION_FACTOR, snapForceToAxis, snapIncrement } from '../sim/snapping';
 import type { CameraRig } from './camera';
 import { FORCE_SCALE, type VectorLike } from './forceArrow';
 
@@ -6,7 +7,8 @@ import { FORCE_SCALE, type VectorLike } from './forceArrow';
  * Draggable handle at the tip of the force-preview arrow.
  * Drag moves the tip in the plane facing the camera (so the top view edits
  * the horizontal direction and the front/side views edit elevation).
- * Hold Shift when starting the drag to stay in the horizontal plane.
+ * Ctrl/⌘: snap to the nearest axis (and round the magnitude);
+ * Shift: precision (the tip moves 10× slower than the pointer).
  */
 export class ForceHandle {
   readonly object: THREE.Mesh;
@@ -18,6 +20,9 @@ export class ForceHandle {
   private readonly raycaster = new THREE.Raycaster();
   private readonly ndc = new THREE.Vector2();
   private readonly hitPoint = new THREE.Vector3();
+  private readonly lastHit = new THREE.Vector3();
+  /** unsnapped tip position, accumulated from pointer movements */
+  private readonly tip = new THREE.Vector3();
   private dragging = false;
 
   constructor(
@@ -78,9 +83,12 @@ export class ForceHandle {
     this.rig.controls.enabled = false;
     this.dom.setPointerCapture(e.pointerId);
     const normal = new THREE.Vector3();
-    if (e.shiftKey) normal.set(0, 1, 0);
-    else this.rig.camera.getWorldDirection(normal);
+    this.rig.camera.getWorldDirection(normal);
     this.plane.setFromNormalAndCoplanarPoint(normal, this.object.position);
+    this.tip.copy(this.object.position);
+    this.pointerToNdc(e);
+    this.raycaster.setFromCamera(this.ndc, this.rig.camera);
+    if (!this.raycaster.ray.intersectPlane(this.plane, this.lastHit)) this.lastHit.copy(this.object.position);
     this.dom.style.cursor = 'grabbing';
     e.preventDefault();
     e.stopImmediatePropagation();
@@ -94,8 +102,13 @@ export class ForceHandle {
     this.pointerToNdc(e);
     this.raycaster.setFromCamera(this.ndc, this.rig.camera);
     if (!this.raycaster.ray.intersectPlane(this.plane, this.hitPoint)) return;
-    const f = this.hitPoint.sub(this.origin).divideScalar(FORCE_SCALE);
-    this.onDrag({ x: f.x, y: f.y, z: f.z });
+    // Move the tip by the pointer's movement (10× less with Shift), so modifiers never cause jumps.
+    const step = this.hitPoint.clone().sub(this.lastHit);
+    this.lastHit.copy(this.hitPoint);
+    this.tip.addScaledVector(step, e.shiftKey ? PRECISION_FACTOR : 1);
+    const f = this.tip.clone().sub(this.origin).divideScalar(FORCE_SCALE);
+    const mods = { snap: e.ctrlKey || e.metaKey, precise: e.shiftKey };
+    this.onDrag(mods.snap ? snapForceToAxis(f, snapIncrement('force', mods)) : { x: f.x, y: f.y, z: f.z });
   };
 
   private onUp = (e: PointerEvent): void => {

@@ -247,7 +247,8 @@ export class CameraRig {
       case 'Home': this.resetView(); break;
       case 'KeyF': this.setFollow(!this._follow); break;
       default:
-        if (FLY_KEYS.has(e.code) && !e.ctrlKey) this.keys.add(e.code);
+        // Shift/Ctrl combinations are shortcuts (Shift+A, Ctrl+Z, …), not flying.
+        if (FLY_KEYS.has(e.code) && !e.ctrlKey && !e.shiftKey) this.keys.add(e.code);
         return;
     }
     e.preventDefault();
