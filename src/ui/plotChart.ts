@@ -87,7 +87,7 @@ export class PlotChart {
     const value = (_u: uPlot, v: number | null) => (v === null || v === undefined ? '—' : v.toFixed(3));
     const color: Record<SeriesRole, string> = {
       x: AXIS_COLORS.x, y: AXIS_COLORS.y, z: AXIS_COLORS.z, total: text,
-      ke: ENERGY_COLORS.ke, pe: ENERGY_COLORS.pe, te: text,
+      ke: ENERGY_COLORS.ke, kr: ENERGY_COLORS.kr, pe: ENERGY_COLORS.pe, te: text,
     };
     const thick = (r: SeriesRole) => r === 'total' || r === 'te';
     return {

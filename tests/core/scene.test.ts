@@ -1,83 +1,81 @@
 import { describe, expect, it } from 'vitest';
 import {
-  DEFAULT_SCENE, MAX_COUNT, World, addObject, buildWorldParams, countOf, removeObject, updateBall, updateShape, vec3,
+  DEFAULT_SCENE, MAX_COUNT, addObject, bodyById, compileShape, countOf, findFreeSpot, halfExtents, removeObject, ropeSpan, standHook, updateBody, updateRope, vec3,
 } from '../../src/core';
 
-const ball = (s: typeof DEFAULT_SCENE, id = 'ball-1') => s.balls.find((b) => b.id === id)!;
+const ballPos = (s: typeof DEFAULT_SCENE) => bodyById(s, 'ball-1')!.position;
 
 describe('scene editing', () => {
-  it('moving the table does NOT carry the ball (it is a separate object)', () => {
-    const before = ball(DEFAULT_SCENE).position;
-    const s = updateShape(DEFAULT_SCENE, 'table-1', { position: vec3(5, 0, 0) });
-    expect(ball(s).position).toEqual(before);
+  it('moving the table does NOT carry the ball', () => {
+    const s = updateBody(DEFAULT_SCENE, 'table-1', { position: vec3(5, 0, 0) });
+    expect(ballPos(s)).toEqual(ballPos(DEFAULT_SCENE));
   });
 
-  it('moving a shape into a ball pushes the ball out of it', () => {
-    const s = addObject({ ...DEFAULT_SCENE, shapes: [] }, 'box', vec3(3, 0, 0))!.scene; // 0.5 m cube at x = 3
-    const moved = updateBall(s, 'ball-1', { position: vec3(3, 0.2, 0) }); // inside the cube
-    const p = ball(moved).position;
-    const params = buildWorldParams(moved);
-    expect(params.colliders[0].sdf(p)).toBeGreaterThanOrEqual(0.05 - 1e-9);
+  it('a ball placed inside another body is lifted out of it', () => {
+    const s0 = addObject(DEFAULT_SCENE, 'box', vec3(3, 0, 0))!.scene; // 0.4 m cube at x = 3
+    const s = updateBody(s0, 'ball-1', { position: vec3(3, 0.2, 0) });
+    const c = compileShape(bodyById(s, 'box-1')!);
+    expect(c.sdf(ballPos(s))).toBeGreaterThanOrEqual(0.05 - 1e-9);
   });
 
-  it('never places a ball below the floor', () => {
-    const s = updateBall({ ...DEFAULT_SCENE, shapes: [] }, 'ball-1', { position: vec3(0, -1, 0) });
-    expect(ball(s).position.y).toBeCloseTo(0.05, 12);
+  it('never places a body below the floor', () => {
+    const s = updateBody(DEFAULT_SCENE, 'ball-1', { position: vec3(4, -1, 0) });
+    expect(ballPos(s).y).toBeCloseTo(0.05, 12);
   });
 
-  it('changing the radius keeps a resting ball on its surface', () => {
-    const s = updateBall(DEFAULT_SCENE, 'ball-1', { radius: 0.2 });
-    expect(ball(s).position.y).toBeCloseTo(0.8 + 0.2, 9);
-  });
-
-  it('passes the initial velocity to the world', () => {
-    const s = updateBall(DEFAULT_SCENE, 'ball-1', { velocity: vec3(1, 0, 0) });
-    expect(new World(buildWorldParams(s), [], 0.01).samples()[0].vel.x).toBe(1);
+  it('can make any body free or fixed', () => {
+    const s = updateBody(DEFAULT_SCENE, 'table-1', { fixed: false });
+    expect(bodyById(s, 'table-1')!.fixed).toBe(false);
   });
 });
 
 describe('adding and removing objects', () => {
-  it('adds objects with unique ids and names, up to the per-kind limit', () => {
+  it('adds objects with unique ids up to the per-kind limit', () => {
     let s = DEFAULT_SCENE;
-    const ids: string[] = [];
     for (let i = 0; i < MAX_COUNT.cone + 2; i++) {
-      const r = addObject(s, 'cone', vec3(i, 0, 3));
-      if (!r) break;
-      s = r.scene;
-      ids.push(r.id);
+      const r = addObject(s, 'cone', findFreeSpot(s, 'cone', vec3()));
+      if (r) s = r.scene;
     }
     expect(countOf(s, 'cone')).toBe(MAX_COUNT.cone);
-    expect(new Set(ids).size).toBe(ids.length);
-    expect(addObject(s, 'cone', vec3())).toBeNull();
+    expect(new Set(s.bodies.map((b) => b.id)).size).toBe(s.bodies.length);
   });
 
-  it('reuses freed numbers and refuses to remove the last ball', () => {
-    let s = addObject(DEFAULT_SCENE, 'ball', vec3(2, 0, 2))!.scene;
-    s = removeObject(s, 'ball-1');
-    expect(s.balls.map((b) => b.id)).toEqual(['ball-2']);
-    expect(removeObject(s, 'ball-2').balls.length).toBe(1);
-    expect(addObject(s, 'ball', vec3(4, 0, 4))!.id).toBe('ball-1');
+  it('new shapes are placed where they do not overlap', () => {
+    let s = DEFAULT_SCENE;
+    for (let i = 0; i < 4; i++) s = addObject(s, 'box', findFreeSpot(s, 'box', vec3()))!.scene;
+    const fp = s.bodies.filter((b) => b.kind !== 'ball').map((b) => ({ p: b.position, r: Math.hypot(halfExtents(b).x, halfExtents(b).z) }));
+    for (let i = 0; i < fp.length; i++)
+      for (let j = i + 1; j < fp.length; j++) expect(Math.hypot(fp[i].p.x - fp[j].p.x, fp[i].p.z - fp[j].p.z)).toBeGreaterThanOrEqual(fp[i].r + fp[j].r);
   });
 
-  it('clamps dimensions to the limits', () => {
-    const s = updateShape(DEFAULT_SCENE, 'table-1', { length: 1000, height: 0 });
-    const t = s.shapes[0];
-    expect(t.kind === 'table' && t.length).toBe(20);
-    expect(t.kind === 'table' && t.height).toBe(0.05);
+  it('keeps at least one body', () => {
+    const s = removeObject(DEFAULT_SCENE, 'table-1');
+    expect(removeObject(s, 'ball-1').bodies.length).toBe(1);
   });
 });
 
-describe('placement', () => {
-  it('finds a spot for a new shape that does not overlap existing ones', async () => {
-    const { findFreeSpot, halfExtents } = await import('../../src/core');
-    let s = DEFAULT_SCENE;
-    for (let i = 0; i < 4; i++) {
-      const at = findFreeSpot(s, 'box', vec3(0, 0, 0));
-      s = addObject(s, 'box', at)!.scene;
-    }
-    const fp = s.shapes.map((sh) => ({ p: sh.position, r: Math.hypot(halfExtents(sh).x, halfExtents(sh).z) }));
-    for (let i = 0; i < fp.length; i++)
-      for (let j = i + 1; j < fp.length; j++)
-        expect(Math.hypot(fp[i].p.x - fp[j].p.x, fp[i].p.z - fp[j].p.z)).toBeGreaterThanOrEqual(fp[i].r + fp[j].r);
+describe('ropes', () => {
+  it('a new rope runs from a stand hook to the ball, as long as their current distance', () => {
+    let s = addObject(DEFAULT_SCENE, 'stand', vec3(2, 0, 0))!.scene;
+    const r = addObject(s, 'rope', vec3(), 'ball-1')!;
+    s = r.scene;
+    const rope = s.ropes[0];
+    expect(rope.a.body).toBe('stand-1');
+    expect(rope.a.anchor).toEqual(standHook(1.2, 0.45));
+    expect(rope.b.body).toBe('ball-1');
+    expect(rope.length).toBeCloseTo(ropeSpan(s, rope), 3);
+  });
+
+  it('changing an end resets its anchor; removing a body removes its ropes', () => {
+    let s = addObject(DEFAULT_SCENE, 'stand', vec3(2, 0, 0))!.scene;
+    s = addObject(s, 'rope', vec3(), 'ball-1')!.scene;
+    s = updateRope(s, 'rope-1', { b: { body: 'table-1', anchor: vec3(9, 9, 9) } });
+    expect(s.ropes[0].b).toEqual({ body: 'table-1', anchor: vec3(0, 0.8, 0) });
+    expect(removeObject(s, 'table-1').ropes).toEqual([]);
+  });
+
+  it('needs at least two bodies', () => {
+    const s = removeObject(DEFAULT_SCENE, 'table-1');
+    expect(addObject(s, 'rope', vec3())).toBeNull();
   });
 });

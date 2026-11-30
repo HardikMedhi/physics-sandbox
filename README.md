@@ -31,7 +31,8 @@ npm run docs     # build the PDFs and copy them to public/docs/ (commit these)
 ```
 
 ## Layout
-- `src/core/`: pure physics (no DOM, no three.js). To be ported to Rust/WASM later.
+- `src/core/`: scene model, geometry, history (pure TypeScript, no DOM or engine).
+- `src/physics/`: rigid-body dynamics on the Rapier engine (Rust → WebAssembly, deterministic build).
 - `src/sim/`: simulation controller: timeline, commands, events.
 - `src/render/`: three.js viewport and camera rig.
 - `src/ui/`: DOM panels, plots, time bar.

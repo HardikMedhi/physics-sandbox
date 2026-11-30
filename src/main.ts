@@ -1,9 +1,10 @@
 import './ui/styles.css';
 import './sandboxHost';
 import {
-  DEFAULT_SCENE, KIND_LABEL, MAX_COUNT, type ObjectKind, type ShapeSpec, type Vec3,
-  buildWorldParams, canAdd, countOf, findFreeSpot, vec3,
+  type BodySpec, DEFAULT_SCENE, KIND_LABEL, MAX_COUNT, type ObjectKind, type Vec3,
+  bodyById, buildWorldParams, canAdd, countOf, findFreeSpot, vec3,
 } from './core';
+import { initPhysics } from './physics/engine';
 import type { TransformOptions } from './render/selection';
 import { Viewport } from './render/viewport';
 import { SimulationController } from './sim/controller';
@@ -30,6 +31,8 @@ const $ = (id: string): HTMLElement => {
 };
 
 // ---- model -------------------------------------------------------------------
+await initPhysics(); // load the physics engine (WebAssembly) before anything simulates
+document.getElementById('loading')?.remove();
 const sim = new SimulationController(buildWorldParams(DEFAULT_SCENE), 0.01, 20);
 const editor = new SceneEditor(sim, DEFAULT_SCENE);
 window.physicsSandbox = { sim, editor }; // read by pop-out plot windows
@@ -38,32 +41,40 @@ window.physicsSandbox = { sim, editor }; // read by pop-out plot windows
 const viewportEl = $('viewport');
 const viewport = new Viewport(viewportEl);
 viewport.syncScene(editor.scene);
-viewport.setFocus(editor.focusBall);
+viewport.setFocus(editor.focusBody);
 const toolbar = createToolbar(viewportEl, viewport);
 const viewControls = createViewControls(viewportEl, viewport);
 viewport.rig.onStateChange = () => {
   viewControls.sync();
   toolbar.sync();
 };
-const updateHud = createHud(viewportEl, sim, () => editor.focusBall, (id) => editor.nameOf(id));
+const updateHud = createHud(viewportEl, sim, () => editor.focusBody, (id) => editor.nameOf(id));
 
 // ---- selection & direct manipulation -------------------------------------------
-/** Ctrl while scaling: snap the resulting real size (radius / length / width / height) to increments. */
+/** The sizes of a body that a scale drag along local x / y / z changes. */
+function scaledSizes(b: BodySpec, k: { x: number; y: number; z: number }): Parameters<SceneEditor['updateBody']>[1] {
+  switch (b.kind) {
+    case 'ball': return { radius: b.radius * k.x };
+    case 'cylinder':
+    case 'cone': return { radius: (b.radius * (k.x + k.z)) / 2, height: b.height * k.y };
+    case 'stand': return { armLength: b.armLength * k.x, height: b.height * k.y };
+    default: return { length: b.length * k.x, width: b.width * k.z, height: b.height * k.y };
+  }
+}
+
+/** Ctrl while scaling: snap the resulting real sizes to increments. */
 function snapScaleFor(id: string) {
   return (k: THREE.Vector3, m: Modifiers) => {
-    const kind = editor.kindOf(id);
-    if (kind === 'ball') {
-      k.setScalar(Math.max(0.005, snapTo(k.x, snapIncrement('radius', m)))); // unit sphere: scale = radius
-      return;
-    }
-    const s = editor.scene.shapes.find((x) => x.id === id) as ShapeSpec;
-    const inc = snapIncrement('size', m);
-    const fit = (dim: number, f: number) => Math.max(inc, snapTo(dim * f, inc)) / dim;
-    if (s.kind === 'cylinder' || s.kind === 'cone') {
-      const kr = fit(s.radius, (k.x + k.z) / 2);
-      k.set(kr, fit(s.height, k.y), kr);
-    } else {
-      k.set(fit(s.length, k.x), fit(s.height, k.y), fit(s.width, k.z));
+    const b = bodyById(editor.scene, id);
+    if (!b) return;
+    const inc = snapIncrement(b.kind === 'ball' ? 'radius' : 'size', m);
+    const fit = (size: number, f: number) => Math.max(inc, snapTo(size * f, inc)) / size;
+    switch (b.kind) {
+      case 'ball': k.setScalar(fit(b.radius, k.x)); break;
+      case 'cylinder':
+      case 'cone': { const kr = fit(b.radius, (k.x + k.z) / 2); k.set(kr, fit(b.height, k.y), kr); break; }
+      case 'stand': k.set(fit(b.armLength, k.x), fit(b.height, k.y), 1); break;
+      default: k.set(fit(b.length, k.x), fit(b.height, k.y), fit(b.width, k.z));
     }
   };
 }
@@ -75,47 +86,41 @@ const sel = viewport.selection;
 sel.onPick = (id) => editor.select(id);
 sel.onTransformStart = () => editor.beginDirectEdit();
 sel.onTransformChange = (id, obj, mode) => {
-  const kind = editor.kindOf(id);
+  if (!bodyById(editor.scene, id)) return;
   if (mode === 'translate') {
-    const p = vec3(obj.position.x, obj.position.y, obj.position.z);
-    if (kind === 'ball') editor.updateBall(id, { position: p });
-    else editor.updateShape(id, { position: p });
-  } else if (mode === 'rotate' && kind !== 'ball') {
+    editor.updateBody(id, { position: vec3(obj.position.x, obj.position.y, obj.position.z) });
+  } else if (mode === 'rotate') {
     const r = obj.rotation;
-    editor.updateShape(id, { rotation: vec3(r.x * RAD, r.y * RAD, r.z * RAD) });
+    editor.updateBody(id, { rotation: vec3(r.x * RAD, r.y * RAD, r.z * RAD) });
   }
   // scaling previews in 3D and is committed on release
 };
 sel.onTransformEnd = (id, obj, mode) => {
-  if (mode === 'scale') {
-    const k = obj.scale;
-    if (editor.kindOf(id) === 'ball') {
-      editor.updateBall(id, { radius: k.x }); // unit sphere: scale = radius
-    } else {
-      const s = editor.scene.shapes.find((x) => x.id === id) as ShapeSpec;
-      if (s.kind === 'cylinder' || s.kind === 'cone') editor.updateShape(id, { radius: s.radius * (k.x + k.z) / 2, height: s.height * k.y });
-      else editor.updateShape(id, { length: s.length * k.x, width: s.width * k.z, height: s.height * k.y });
-    }
-  }
+  const b = bodyById(editor.scene, id);
+  if (mode === 'scale' && b) editor.updateBody(id, scaledSizes(b, obj.scale));
   editor.endDirectEdit(); // the whole drag is one undo step
 };
 
 editor.events.on('scene', (s) => viewport.syncScene(s));
 editor.events.on('selection', (id) => {
   const kind = editor.kindOf(id);
-  viewport.select(id, !id ? null : kind === 'ball' ? BALL_TRANSFORM(id) : kind && kind !== 'floor' && kind !== 'world' ? SHAPE_TRANSFORM(id) : null);
+  viewport.select(id, !id ? null : kind === 'ball' ? BALL_TRANSFORM(id) : kind && kind !== 'floor' && kind !== 'world' && kind !== 'rope' ? SHAPE_TRANSFORM(id) : null);
   toolbar.sync();
 });
 
 // ---- adding objects -----------------------------------------------------------
 function addObject(kind: ObjectKind): void {
+  if (kind === 'rope') {
+    editor.add('rope', vec3());
+    return;
+  }
   // Near the centre of the view, at the nearest spot not overlapping other objects.
   let at: Vec3 = findFreeSpot(editor.scene, kind, viewport.viewTargetOnFloor());
   if (kind === 'ball') at = viewport.surfacePointBelow(at.x, at.z); // rest on whatever is below
   editor.add(kind, at);
 }
 
-const ADD_ORDER: (ObjectKind | 'separator')[] = ['ball', 'separator', 'box', 'cylinder', 'cone', 'separator', 'incline', 'table'];
+const ADD_ORDER: (ObjectKind | 'separator')[] = ['ball', 'separator', 'box', 'cylinder', 'cone', 'separator', 'incline', 'table', 'stand', 'separator', 'rope'];
 const addMenuItems = (): MenuEntry[] =>
   ADD_ORDER.map((k) =>
     k === 'separator'
@@ -123,7 +128,7 @@ const addMenuItems = (): MenuEntry[] =>
       : {
           label: KIND_LABEL[k],
           icon: KIND_ICON[k],
-          hint: `${countOf(editor.scene, k)} / ${MAX_COUNT[k]}`,
+          hint: k === 'rope' && editor.scene.bodies.length < 2 ? 'needs 2 objects' : `${countOf(editor.scene, k)} / ${MAX_COUNT[k]}`,
           disabled: !canAdd(editor.scene, k),
           action: () => addObject(k),
         },
@@ -132,9 +137,9 @@ const addMenuItems = (): MenuEntry[] =>
 // ---- panels -------------------------------------------------------------------
 let preview: Vec3 | null = null;
 let showForces = true;
-const focus = { id: () => editor.focusBall, name: () => editor.nameOf(editor.focusBall) };
+const focus = { id: () => editor.focusBody, name: () => (editor.focusBody ? editor.nameOf(editor.focusBody) : '') };
 const forcePanel = createForcePanel(sim, {
-  target: () => ({ id: focus.id(), name: focus.name() }),
+  target: () => (focus.id() ? { id: focus.id()!, name: focus.name() } : null),
   nameOf: (id) => editor.nameOf(id),
   apply: (spec) => editor.applyForce(spec),
   remove: (id) => editor.removeForce(id),
@@ -142,7 +147,7 @@ const forcePanel = createForcePanel(sim, {
 viewport.onPreviewDrag = (f) => forcePanel.setVector(f);
 const plots = createPlotPanel(sim, $('plots'), focus);
 editor.events.on('focus', (id) => {
-  viewport.setFocus(id);
+  viewport.setFocus(id ?? null);
   forcePanel.refreshTarget();
   plots.refocus();
 });
@@ -218,7 +223,7 @@ const menu = createMenuBar(
         { label: 'Orthographic', shortcut: '5', checked: viewport.rig.isOrthographic, action: () => viewport.rig.toggleProjection() },
         'separator',
         { label: 'Frame selection', icon: 'frame', shortcut: '.', action: () => viewport.frameSelected() },
-        { label: 'Follow focused ball', icon: 'follow', shortcut: 'F', checked: viewport.rig.follow, action: () => viewport.rig.setFollow(!viewport.rig.follow) },
+        { label: 'Follow focused object', icon: 'follow', shortcut: 'F', checked: viewport.rig.follow, action: () => viewport.rig.setFollow(!viewport.rig.follow) },
         { label: 'Reset view', shortcut: 'Home', action: () => viewport.frameAll() },
         'separator',
         { label: 'Show force arrows', checked: showForces, action: () => (showForces = !showForces) },
@@ -282,11 +287,14 @@ function frame(now: number): void {
   const dt = Math.min(0.1, (now - last) / 1000); // clamp after tab switches
   last = now;
   sim.tick(dt);
-  for (const id of sim.ballIds) {
+  for (const id of sim.bodyIds) {
     const s = sim.currentSample(id);
-    if (s) viewport.setBallPosition(id, s.pos);
+    if (s) viewport.setBodyPose(id, s.origin, s.quat);
   }
-  viewport.setForces(showForces ? sim.currentForces(editor.focusBall) : null);
+  const fid = editor.focusBody;
+  const fs = fid ? sim.currentSample(fid) : null;
+  viewport.setFocus(fid, fs?.pos);
+  viewport.setForces(showForces && fid ? sim.currentForces(fid) : null);
   viewport.setPreview(preview);
   plots.update();
   updateHud();

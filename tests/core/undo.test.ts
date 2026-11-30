@@ -12,22 +12,22 @@ describe('undo / redo', () => {
   it('undoes and redoes adding an object', () => {
     const { editor } = setup();
     editor.add('box', vec3(3, 0, 0));
-    expect(editor.scene.shapes.length).toBe(2);
+    expect(editor.scene.bodies.length).toBe(3);
     editor.undo();
-    expect(editor.scene.shapes.length).toBe(1);
+    expect(editor.scene.bodies.length).toBe(2);
     expect(editor.canRedo).toBe(true);
     editor.redo();
-    expect(editor.scene.shapes.length).toBe(2);
+    expect(editor.scene.bodies.length).toBe(3);
   });
 
   it('a gizmo drag with many updates is one undo step', () => {
     const { editor } = setup();
     editor.beginDirectEdit();
-    for (let i = 1; i <= 20; i++) editor.updateShape('table-1', { position: vec3(i * 0.1, 0, 0) });
+    for (let i = 1; i <= 20; i++) editor.updateBody('table-1', { position: vec3(i * 0.1, 0, 0) });
     editor.endDirectEdit();
-    expect(editor.scene.shapes[0].position.x).toBeCloseTo(2, 12);
+    expect(editor.scene.bodies[0].position.x).toBeCloseTo(2, 12);
     editor.undo();
-    expect(editor.scene.shapes[0].position.x).toBe(0);
+    expect(editor.scene.bodies[0].position.x).toBe(0);
     expect(editor.canUndo).toBe(false);
   });
 
@@ -58,6 +58,6 @@ describe('undo / redo', () => {
     editor.deleteSelected();
     expect(editor.selection).toBeNull();
     editor.undo();
-    expect(editor.scene.shapes.map((s) => s.id)).toEqual(['table-1']);
+    expect(editor.scene.bodies.map((s) => s.id)).toEqual(['table-1', 'ball-1']);
   });
 });

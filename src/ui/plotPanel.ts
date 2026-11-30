@@ -6,14 +6,14 @@ import { PlotChart } from './plotChart';
 
 const INLINE_HEIGHT = 170;
 const QUANTITY_ICON: Record<Quantity, IconName> = {
-  distance: 'chart', displacement: 'move', velocity: 'force', acceleration: 'force', energy: 'chart',
+  distance: 'chart', displacement: 'move', velocity: 'force', acceleration: 'force', angularVelocity: 'rotate', energy: 'chart',
 };
 
 /** URL of the pop-out plot page (works for the dev server and relative builds). */
 const plotWindowUrl = (q: Quantity, ball: string) => new URL(`plot.html?q=${q}&ball=${encodeURIComponent(ball)}`, location.href).toString();
 
 export interface PlotFocus {
-  id: () => string;
+  id: () => string | null;
   name: () => string;
 }
 
@@ -24,7 +24,7 @@ export interface PlotFocus {
 export function createPlotPanel(sim: SimulationController, plotArea: HTMLElement, focus: PlotFocus) {
   const charts = new Map<Quantity, { card: HTMLElement; chart: PlotChart; title: HTMLElement }>();
   const buttons = new Map<Quantity, HTMLButtonElement>();
-  const title = (q: Quantity) => `${QUANTITIES[q].label} · ${focus.name()}`;
+  const title = (q: Quantity) => `${QUANTITIES[q].label} · ${focus.id() ? focus.name() : 'no movable object'}`;
 
   function open(q: Quantity): void {
     const body = h('div', { class: 'plot-body' });
@@ -41,7 +41,10 @@ export function createPlotPanel(sim: SimulationController, plotArea: HTMLElement
       body,
     );
     plotArea.append(card);
-    const chart = new PlotChart(sim, q, body, () => INLINE_HEIGHT, () => sim.historyOf(focus.id()));
+    const chart = new PlotChart(sim, q, body, () => INLINE_HEIGHT, () => {
+      const id = focus.id();
+      return id ? sim.historyOf(id) : null;
+    });
     charts.set(q, { card, chart, title: heading });
     buttons.get(q)?.setAttribute('aria-pressed', 'true');
   }
@@ -56,7 +59,9 @@ export function createPlotPanel(sim: SimulationController, plotArea: HTMLElement
   }
 
   function popOut(q: Quantity): void {
-    const w = window.open(plotWindowUrl(q, focus.id()), `physics-plot-${q}-${focus.id()}`, 'popup,width=760,height=480');
+    const id = focus.id();
+    if (!id) return;
+    const w = window.open(plotWindowUrl(q, id), `physics-plot-${q}-${id}`, 'popup,width=760,height=480');
     if (w) close(q); // keep the inline plot if the pop-up was blocked
   }
 
@@ -90,7 +95,7 @@ export function createPlotPanel(sim: SimulationController, plotArea: HTMLElement
   return {
     element: panel(
       'Plots',
-      h('p', { class: 'muted small', text: 'Plots show the focused ball (the one last selected). Vector plots show x, y, z and the overall value; drag on a plot to zoom, double-click to reset, and pop it out into its own window.' }),
+      h('p', { class: 'muted small', text: 'Plots show the focused object (the movable object selected last, marked with a dot in the Scene list). Vector plots show x, y, z and the overall value; drag on a plot to zoom, double-click to reset, and pop it out into its own window.' }),
       toggles,
     ),
     update,

@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { MIN_DT, SimulationController } from '../../src/sim/controller';
-import { BALL, makeParams } from './helpers';
+import { BALL, ball, world } from './helpers';
+
+const makeParams = () => world([ball()]);
 
 const spec = { bodyId: BALL, magnitude: 2, azimuthDeg: 0, elevationDeg: 0, duration: 1 };
 

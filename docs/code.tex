@@ -411,6 +411,52 @@ shortcuts no longer nudge the camera.
 View $\to$ Gizmo drag speed (Slow / Normal / Fast) sets \texttt{SelectionTool.speed}. The choice is a per-viewer
 convenience, so it is kept in \texttt{localStorage}, wrapped in \texttt{try} so that the app still works where storage is blocked.
 
+\section{Milestone 4: a real physics engine}
+
+\subsection{Why Rapier}
+Making every shape dynamic requires collision detection between arbitrary rotated shapes, contact manifolds, a stable
+solver for stacking, and joints. Rather than writing this ourselves, the sandbox uses Rapier~\cite{rapier} (Rust,
+compiled to WebAssembly; package \nolinkurl{@dimforge/rapier3d-deterministic-compat}). This matches the earlier plan of a
+Rust core. The costs are a larger download (the whole app is now about \SI{1.9}{MB} gzipped, most of it the engine)
+and a single friction coefficient per contact, which the adapter works around (see the \emph{Math Notes}).
+
+\subsection{Layers now}
+\begin{itemize}
+  \item \texttt{core/} is still pure TypeScript with no engine or DOM: the scene model (\texttt{BodySpec} for every object,
+        \texttt{RopeSpec}), the geometry as primitive \emph{parts} (\texttt{shapes.ts}), history, quantities, and
+        placement/SDF helpers. The hand-written integrator (\texttt{dynamics.ts}, \texttt{world.ts}, \texttt{contact.ts}) was removed.
+  \item \texttt{physics/engine.ts}: \texttt{PhysicsWorld} builds a Rapier world from \texttt{WorldParams} (one rigid body per
+        object, one collider per part, density from mass/volume, rope joints, a large fixed floor), steps it with sub-steps,
+        switches friction, recovers forces, and produces one \texttt{Sample} per body per step. It also provides
+        \texttt{snapshot()} and \texttt{loadSnapshot()}. \texttt{initPhysics()} loads the WebAssembly once; \texttt{main.ts} awaits it
+        behind a loading overlay, and Vitest awaits it in \texttt{tests/setup.ts}.
+  \item \texttt{sim/controller.ts} owns a \texttt{PhysicsWorld}, keeps a \texttt{History} per body and periodic snapshots,
+        and frees the old world's WebAssembly memory whenever it rebuilds.
+\end{itemize}
+
+\subsection{Data recorded per step}
+With an engine the forces cannot be recomputed from the state afterwards, so each sample also stores the body's
+origin and orientation quaternion (for drawing when scrubbing), angular velocity, rotational energy, normal, friction and
+tension forces, the average contact point, the friction kind and the supporting object. The sample at $t = 0$ gets its
+forces and acceleration from the first step.
+
+\subsection{One geometry, three uses}
+\texttt{bodyParts(spec)} lists spheres, boxes, cylinders (along $y$ or $x$), cones and wedges in the body's local frame. The
+same list builds the Rapier colliders, the three.js meshes (\texttt{render/objects.ts}: \texttt{BodyObject}, with striped
+balls so rolling is visible) and the distance fields used to keep new objects out of each other. The stand is three
+parts; its hook is the default rope anchor.
+
+\subsection{Ropes in the UI}
+Add $\to$ Rope ties a new rope between sensible defaults (a stand's hook, or another fixed object, and the selected or
+focused movable object), with its length equal to the current distance. The rope inspector chooses each end's object
+and attachment point, and offers ``Make taut''. Removing an object removes its ropes. \texttt{RopeObject} redraws the rope
+as a tube between the live anchor positions: straight when taut, a parabolic sag when slack.
+
+\subsection{Focus}
+The ``focused'' object (forces, plots, readout, arrows, preview handle) is now any free (non-fixed) body; it is
+\texttt{null} when nothing can move. The arrows start at the centre of mass, the contact forces at the average contact
+point, and a fifth arrow shows rope tension.
+
 \section*{Changelog}
 \begin{itemize}
   \item \textbf{Milestone 1} --- project scaffold, physics core, controller/timeline, three.js
@@ -426,6 +472,8 @@ convenience, so it is kept in \texttt{localStorage}, wrapped in \texttt{try} so 
         Blender/Universe-Sandbox-style interface.
   \item \textbf{Milestone 3.1} --- undo/redo (50 steps, drags batched), Ctrl snapping and Shift precision for move, rotate,
         scale and the force arrow, slower bounded dragging with a speed preference.
+  \item \textbf{Milestone 4} --- Rapier rigid-body engine (\texttt{physics/engine.ts}), all objects dynamic with a
+        fixed option, stand and ropes, per-body history with forces and orientation, snapshot rewinding.
 \end{itemize}
 
 \printbibliography

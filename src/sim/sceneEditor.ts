@@ -1,21 +1,22 @@
 import {
   type AppliedForce,
   type AppliedForceSpec,
-  type BallPatch,
+  type BodyPatch,
   DEFAULT_SCENE,
   type Material,
   type ObjectKind,
+  type RopePatch,
   type SceneSettings,
-  type ShapePatch,
   type Vec3,
   addObject,
+  bodyById,
   buildWorldParams,
   kindOf,
   removeObject,
   renameObject,
-  updateBall,
+  updateBody,
   updateFloor,
-  updateShape,
+  updateRope,
 } from '../core';
 import type { SimulationController } from './controller';
 import { Emitter } from './emitter';
@@ -28,8 +29,8 @@ export const WORLD_ID = 'world';
 export interface EditorEvents extends Record<string, unknown> {
   scene: SceneSettings;
   selection: SelectionId | null;
-  /** the ball that forces, plots and the readout refer to */
-  focus: string;
+  /** the free-moving body that forces, plots and the readout refer to (null if there is none) */
+  focus: string | null;
   /** undo/redo availability changed */
   history: void;
 }
@@ -52,7 +53,7 @@ export class SceneEditor {
   readonly events = new Emitter<EditorEvents>();
   private _scene: SceneSettings;
   private _selection: SelectionId | null = null;
-  private _focus: string;
+  private _focus: string | null;
   private past: Snapshot[] = [];
   private future: Snapshot[] = [];
   /** state before an ongoing gizmo drag (the whole drag becomes one undo step) */
@@ -63,7 +64,7 @@ export class SceneEditor {
     initial: SceneSettings,
   ) {
     this._scene = initial;
-    this._focus = initial.balls[0].id;
+    this._focus = SceneEditor.firstDynamic(initial);
   }
 
   get scene(): SceneSettings {
@@ -74,9 +75,24 @@ export class SceneEditor {
     return this._selection;
   }
 
-  /** The ball forces are applied to and plots/readouts show. */
-  get focusBall(): string {
+  /** The free-moving body that forces are applied to and plots/readouts show. */
+  get focusBody(): string | null {
     return this._focus;
+  }
+
+  private static firstDynamic(s: SceneSettings): string | null {
+    return (s.bodies.find((b) => b.kind === 'ball' && !b.fixed) ?? s.bodies.find((b) => !b.fixed))?.id ?? null;
+  }
+
+  /** Keep the focus on an existing free-moving body. */
+  private fixFocus(): void {
+    const f = this._focus ? bodyById(this._scene, this._focus) : undefined;
+    if (f && !f.fixed) return;
+    const next = SceneEditor.firstDynamic(this._scene);
+    if (next !== this._focus) {
+      this._focus = next;
+      this.events.emit('focus', next);
+    }
   }
 
   kindOf(id: string | null): ObjectKind | 'floor' | 'world' | null {
@@ -89,7 +105,7 @@ export class SceneEditor {
   nameOf(id: string): string {
     if (id === FLOOR_ID) return 'Floor';
     if (id === WORLD_ID) return 'World';
-    return [...this._scene.balls, ...this._scene.shapes].find((o) => o.id === id)?.name ?? id;
+    return [...this._scene.bodies, ...this._scene.ropes].find((o) => o.id === id)?.name ?? id;
   }
 
   select(id: SelectionId | null): void {
@@ -98,9 +114,10 @@ export class SceneEditor {
       this._selection = id;
       this.events.emit('selection', id);
     }
-    if (id && this.kindOf(id) === 'ball' && id !== this._focus) {
-      this._focus = id;
-      this.events.emit('focus', id);
+    const body = id ? bodyById(this._scene, id) : undefined;
+    if (body && !body.fixed && id !== this._focus) {
+      this._focus = body.id;
+      this.events.emit('focus', body.id);
     }
   }
 
@@ -165,7 +182,7 @@ export class SceneEditor {
 
   /** Add an object near `at`; selects it. Returns false when the limit is reached. */
   add(kind: ObjectKind, at: Vec3): boolean {
-    const r = addObject(this._scene, kind, at);
+    const r = addObject(this._scene, kind, at, this._selection ?? this._focus);
     if (!r) return false;
     this.commit(r.scene);
     this.select(r.id);
@@ -177,10 +194,6 @@ export class SceneEditor {
     if (next === this._scene) return;
     if (this._selection === id) this.select(null);
     this.commit(next);
-    if (!next.balls.some((b) => b.id === this._focus)) {
-      this._focus = next.balls[0].id;
-      this.events.emit('focus', this._focus);
-    }
   }
 
   deleteSelected(): void {
@@ -190,15 +203,15 @@ export class SceneEditor {
   canRemove(id: string): boolean {
     const k = this.kindOf(id);
     if (k === 'floor' || k === 'world' || !k) return false;
-    return k !== 'ball' || this._scene.balls.length > 1;
+    return k === 'rope' || this._scene.bodies.length > 1;
   }
 
-  updateBall(id: string, patch: BallPatch): void {
-    this.commit(updateBall(this._scene, id, patch));
+  updateBody(id: string, patch: BodyPatch): void {
+    this.commit(updateBody(this._scene, id, patch));
   }
 
-  updateShape(id: string, patch: ShapePatch): void {
-    this.commit(updateShape(this._scene, id, patch));
+  updateRope(id: string, patch: RopePatch): void {
+    this.commit(updateRope(this._scene, id, patch));
   }
 
   rename(id: string, name: string): void {
@@ -220,7 +233,7 @@ export class SceneEditor {
     this.sim.reset();
     this.commit(DEFAULT_SCENE, false);
     this.record(before);
-    this._focus = DEFAULT_SCENE.balls[0].id;
+    this._focus = SceneEditor.firstDynamic(DEFAULT_SCENE);
     this.events.emit('focus', this._focus);
   }
 
@@ -241,10 +254,7 @@ export class SceneEditor {
     this.sim.restore(buildWorldParams(s.scene), s.schedule);
     this.events.emit('scene', s.scene);
     if (this._selection && !this.kindOf(this._selection)) this.select(null);
-    if (!s.scene.balls.some((b) => b.id === this._focus)) {
-      this._focus = s.scene.balls[0].id;
-      this.events.emit('focus', this._focus);
-    }
+    this.fixFocus();
     this.events.emit('history', undefined);
   }
 
@@ -254,6 +264,8 @@ export class SceneEditor {
     this._scene = next;
     this.sim.setParams(buildWorldParams(next));
     this.events.emit('scene', next);
+    if (this._selection && !this.kindOf(this._selection)) this.select(null);
+    this.fixFocus();
     if (record) this.record(before);
   }
 }

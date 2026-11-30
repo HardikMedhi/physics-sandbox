@@ -306,6 +306,64 @@ becomes $f' = \Delta\,\mathrm{round}(Lf/\Delta)/L$. A force is snapped to the co
 absolute component $|F_i|$, keeping its sign, i.e.\ the axis $\unitv{e}$ that maximises $|\vect{F}\cdot\unitv{e}|$, which
 is the axis making the smallest angle with $\vect{F}$.
 
+\section{Milestone 4: numerical rigid-body dynamics}
+
+\subsection{The engine}
+The dynamics are now computed by Rapier~\cite{rapier}, an open-source rigid-body engine. The sandbox uses its
+deterministic build, which gives bit-identical results on every machine. Per sub-step of length $h$, it
+\begin{enumerate}
+  \item finds contacts between all pairs of shapes (with continuous collision detection for balls, so that fast balls do not tunnel);
+  \item integrates velocities with the external forces (gravity, applied forces): semi-implicit Euler, as before;
+  \item solves for contact, friction and rope \emph{impulses} so that bodies do not penetrate, friction stays inside its
+        Coulomb cone $|\vect{f}|\le\mu N$, and ropes are not over-extended. This is an iterative projected Gauss--Seidel /
+        TGS-soft solver~\cite{stewart2000}; the sandbox runs 8 iterations;
+  \item integrates positions and orientations (orientations as unit quaternions).
+\end{enumerate}
+Each recorded step $\Delta t$ is split into $k = \lceil \Delta t / h_\text{max}\rceil$ equal sub-steps with
+$h_\text{max} = \tfrac{1}{240}\,\mathrm{s}$, because the solver is designed for, and stable at, such small steps.
+
+\subsection{Static and kinetic friction}
+Rapier uses one friction coefficient per contact. Before every sub-step the sandbox sets each object's coefficient to
+$\mu_k$ if any of its contacts slid during the previous sub-step, and to $\mu_s$ otherwise. A contact counts as sliding when
+the relative tangential velocity there exceeds $\SI{2}{cm/s} + 0.02\,|\vect{v}_\text{point}|$. The second term absorbs
+the solver's slight overlap tolerance: a ball rolling at \SI{2}{m/s} shows about \SI{1}{cm/s} of apparent slip at the
+reported contact point. Because the switch is per object, not per contact, an object resting on a surface on which
+something else is sliding is briefly given $\mu_k$. This is an approximation.
+
+\subsection{Recovering the forces}
+The solver works with impulses, not forces. For display and plotting, the average forces over a recorded step are
+recovered as follows:
+\begin{itemize}
+  \item \textbf{Normal force:} the sum of the normal contact impulses over all sub-steps, divided by $\Delta t$.
+  \item \textbf{Acceleration:} $\vect{a} = (\vect{v}_{n+1}-\vect{v}_n)/\Delta t$ of the centre of mass (a backward difference
+        that includes impacts, which show up as spikes).
+  \item \textbf{Friction and tension} come from Newton's second law for the centre of mass. The part of $m\vect{a}$ not
+        explained by gravity, the applied force and the normal force is
+        $\vect{R} = m\vect{a} - m\vect{g} - \vect{F}_\text{applied} - \vect{N}$. Its component along a taut rope
+        (if positive) is the tension, and what remains in the contact plane is friction.
+\end{itemize}
+Rotational kinetic energy uses the world-space inertia tensor:
+$\text{KE}_\text{rot} = \tfrac12(I_{xx}\omega_x^2 + I_{yy}\omega_y^2 + I_{zz}\omega_z^2) + I_{xy}\omega_x\omega_y + I_{xz}\omega_x\omega_z + I_{yz}\omega_y\omega_z$.
+
+\subsection{The rope constraint}
+A rope between anchor points $\vect{p}_a$, $\vect{p}_b$ is the inequality constraint
+$C = |\vect{p}_b - \vect{p}_a| - L \le 0$. It is inactive while slack, and when $C$ reaches zero the solver applies an impulse
+along the rope that keeps $C \le 0$ and can only pull. For drawing, a slack rope is a parabola through the two ends
+whose arc length is approximately $L$. For a chord $d$ and sag $s \ll d$, the arc length is $\approx d + 8s^2/(3d)$, so
+$s = \sqrt{3d(L-d)/8}$.
+
+\subsection{Rewinding with snapshots}
+The engine state can be serialised (a \emph{snapshot}). The controller keeps one snapshot every
+$\max(100, N/50)$ steps (about 50 over the whole duration). Applying a force at step $k$ restarts the engine from the
+last snapshot at or before $k$ and re-runs to $k$, instead of from $t = 0$. Determinism guarantees that this reproduces
+the recorded past exactly (tested).
+
+\subsection{Verification}
+The engine is checked against closed-form results: free fall, $a = F/m$, static hold below $\mu_s mg$,
+$a = (F - \mu_k mg)/m$ when sliding, $\tfrac57 g\sin\theta$ rolling, skid-to-roll at $\tfrac57 v_0$, rebound
+$e^2 h$, normal force $mg$, elastic collisions, pendulum period, hanging tension $mg$ and energy conservation in free
+fall, with tolerances of 1--4\,\%.
+
 \section*{Changelog}
 \begin{itemize}
   \item \textbf{Milestone 1} --- semi-implicit Euler, friction regularisation, landing snap,
@@ -318,6 +376,8 @@ is the axis making the smallest angle with $\vect{F}$.
   \item \textbf{Milestone 3} --- signed distance fields, gradient normals, rotated shapes, sequential multi-contact,
         sub-stepping, golden-angle placement.
   \item \textbf{Milestone 3.1} --- bounded and incremental drag mapping, precision factor, snapping rules.
+  \item \textbf{Milestone 4} --- Rapier rigid-body solver with sub-steps, $\mu_s/\mu_k$ switching, force recovery from
+        impulses, rotational energy, rope constraint and sag, snapshot-based rewinding.
 \end{itemize}
 
 \printbibliography

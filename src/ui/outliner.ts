@@ -6,7 +6,7 @@ import { KIND_ICON, icon } from './icons';
 export function createOutliner(editor: SceneEditor, onAdd: () => void): HTMLElement {
   const list = h('ul', { class: 'outliner', role: 'tree', 'aria-label': 'Scene objects' });
 
-  function row(id: string, name: string, kind: string, opts: { focus?: boolean; removable?: boolean } = {}): HTMLElement {
+  function row(id: string, name: string, kind: string, opts: { focus?: boolean; removable?: boolean; fixed?: boolean } = {}): HTMLElement {
     const selected = editor.selection === id;
     return h(
       'li',
@@ -14,7 +14,8 @@ export function createOutliner(editor: SceneEditor, onAdd: () => void): HTMLElem
       h('button', { type: 'button', class: 'outliner-item', onclick: () => editor.select(selected ? null : id) },
         h('span', { class: `kind-icon kind-${kind}` }, icon(KIND_ICON[kind] ?? 'object', 14)),
         h('span', { class: 'outliner-name', text: name }),
-        opts.focus ? h('span', { class: 'focus-dot', title: 'Forces, plots and readouts follow this ball' }) : null,
+        opts.fixed ? h('span', { class: 'fixed-pin', title: 'Fixed in place' }, icon('pin', 12)) : null,
+        opts.focus ? h('span', { class: 'focus-dot', title: 'Forces, plots and readouts follow this object' }) : null,
       ),
       opts.removable
         ? h('button', { type: 'button', class: 'icon-btn ghost', title: `Delete ${name}`, 'aria-label': `Delete ${name}`, onclick: () => editor.remove(id) }, icon('trash', 13))
@@ -27,8 +28,8 @@ export function createOutliner(editor: SceneEditor, onAdd: () => void): HTMLElem
     list.replaceChildren(
       row(WORLD_ID, 'World', 'world'),
       row(FLOOR_ID, 'Floor', 'floor'),
-      ...s.balls.map((b) => row(b.id, b.name, 'ball', { focus: b.id === editor.focusBall, removable: editor.canRemove(b.id) })),
-      ...s.shapes.map((sh) => row(sh.id, sh.name, sh.kind, { removable: true })),
+      ...s.bodies.map((b) => row(b.id, b.name, b.kind, { focus: b.id === editor.focusBody, removable: editor.canRemove(b.id), fixed: b.fixed })),
+      ...s.ropes.map((r) => row(r.id, r.name, 'rope', { removable: true })),
     );
   }
   editor.events.on('selection', render);

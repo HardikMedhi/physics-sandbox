@@ -203,6 +203,8 @@ p { margin: 6px 0; }
 .swatch { display: inline-block; width: 9px; height: 9px; border-radius: 2px; margin-right: 4px; vertical-align: -0.5px; }
 .swatch.applied { background: #f5a524; } .swatch.gravity { background: #8e4ec6; }
 .swatch.normal { background: #12a594; } .swatch.friction { background: #e5484d; }
+.swatch.tension { background: #3dd6d0; }
+.fixed-pin { display: inline-flex; color: var(--muted); }
 .axis-gizmo { position: absolute; left: 4px; bottom: 4px; user-select: none; }
 .gizmo-bg { fill: rgb(24 27 31 / 0.55); stroke: rgb(255 255 255 / 0.08); }
 .gizmo-axis { cursor: pointer; }

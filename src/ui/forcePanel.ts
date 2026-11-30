@@ -21,8 +21,8 @@ export interface ForcePanel {
 }
 
 export interface ForceTarget {
-  /** the ball forces are applied to */
-  target: () => { id: string; name: string };
+  /** the body forces are applied to (null when nothing can move) */
+  target: () => { id: string; name: string } | null;
   nameOf: (id: string) => string;
   /** apply / remove a force (through the editor, so it can be undone) */
   apply: (spec: AppliedForceSpec) => void;
@@ -100,9 +100,10 @@ export function createForcePanel(
   }
 
   function apply(): void {
-    if (magnitude.value <= 0) return;
+    const target = who.target();
+    if (magnitude.value <= 0 || !target) return;
     who.apply({
-      bodyId: who.target().id,
+      bodyId: target.id,
       magnitude: magnitude.value,
       azimuthDeg: azimuth.value,
       elevationDeg: elevation.value,
@@ -129,7 +130,9 @@ export function createForcePanel(
   }
 
   function renderApplyLabel(): void {
-    applyBtn.textContent = `Apply to ${who.target().name} at t = ${fmt(sim.time, 3)} s`;
+    const t = who.target();
+    applyBtn.disabled = !t;
+    applyBtn.textContent = t ? `Apply to ${t.name} at t = ${fmt(sim.time, 3)} s` : 'Apply';
   }
 
   // Rebuild the list only when the set of active forces changes, so buttons
@@ -151,7 +154,10 @@ export function createForcePanel(
 
   const hint = h('p', { class: 'muted small', text: 'Drag the orange handle at the arrow tip in the 3D view to set the force; it moves in the plane facing the camera (Top view = horizontal pushes). Hold Ctrl to snap to the nearest axis (0.5 N steps), Shift for fine control.' });
   const refreshTarget = () => {
-    targetLabel.replaceChildren(h('span', { class: 'muted', text: 'Applies to' }), h('strong', { text: who.target().name }));
+    const t = who.target();
+    targetLabel.replaceChildren(...(t
+      ? [h('span', { class: 'muted', text: 'Applies to' }), h('strong', { text: t.name }), h('span', { class: 'muted small', text: '(select another object to change)' })]
+      : [h('span', { class: 'muted', text: 'No movable object. Select one, or untick "Fixed in place".' })]));
     renderApplyLabel();
   };
 

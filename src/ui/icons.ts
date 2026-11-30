@@ -32,6 +32,9 @@ const PATHS = {
   ortho: '<rect x="4" y="4" width="16" height="16" rx="1"/><path d="M4 12h16M12 4v16"/>',
   undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/>',
   redo: '<path d="m15 14 5-5-5-5"/><path d="M20 9H9.5a5.5 5.5 0 0 0 0 11H13"/>',
+  stand: '<path d="M4 21h10M8 21V3M8 5h11M17 5v4"/><circle cx="17" cy="11" r="1.6"/>',
+  rope: '<path d="M5 3c0 6 14 4 14 10s-8 4-8 8"/>',
+  pin: '<path d="M12 17v5M9 10.8V5h6v5.8l3 3.2H6z"/>',
   eye: '<path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7S2 12 2 12z"/><circle cx="12" cy="12" r="3"/>',
 } as const;
 
@@ -47,5 +50,5 @@ export function icon(name: IconName, size = 16): HTMLSpanElement {
 }
 
 export const KIND_ICON: Record<string, IconName> = {
-  ball: 'ball', box: 'box', cylinder: 'cylinder', cone: 'cone', incline: 'incline', table: 'table', floor: 'floor', world: 'world',
+  ball: 'ball', box: 'box', cylinder: 'cylinder', cone: 'cone', incline: 'incline', table: 'table', stand: 'stand', rope: 'rope', floor: 'floor', world: 'world',
 };

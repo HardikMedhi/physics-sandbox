@@ -1,35 +1,31 @@
-import { type AppliedForce, type ShapeSpec, type Vec3, type WorldParams, compileShape, vec3 } from '../../src/core';
+import { type AppliedForce, type BodySpec, type Material, type RopeSpec, type Vec3, type WorldParams, vec3 } from '../../src/core';
 
 export const G = 9.81;
 export const R = 0.05;
-export const TOP = 0.8;
 export const BALL = 'ball-1';
 
-/** A thin box whose top face is at y = TOP (a table top without legs). */
-export function tableTop(halfX: number, muS: number, muK: number, restitution = 1): ShapeSpec {
+const still = { rotation: vec3(), velocity: vec3(), angularVelocity: vec3() };
+export const mat = (muS: number, muK: number, restitution = 0): Material => ({ muS, muK, restitution });
+
+export function ball(opts: { id?: string; position?: Vec3; velocity?: Vec3; mass?: number; radius?: number; material?: Material } = {}): BodySpec {
   return {
-    id: 'top', name: 'top', kind: 'box',
-    position: vec3(0, TOP - 0.04, 0), rotation: vec3(), length: 2 * halfX, width: 2, height: 0.04,
-    material: { muS, muK, restitution },
+    id: opts.id ?? BALL, name: opts.id ?? 'Ball 1', kind: 'ball', fixed: false, ...still,
+    mass: opts.mass ?? 1, radius: opts.radius ?? R,
+    position: opts.position ?? vec3(0, R, 0), velocity: opts.velocity ?? vec3(), material: opts.material ?? mat(0, 0),
   };
 }
 
-export function makeParams(
-  opts: {
-    muS?: number; muK?: number; mass?: number; tableHalfX?: number; restitution?: number;
-    position?: Vec3; velocity?: Vec3; shapes?: ShapeSpec[]; noTable?: boolean;
-  } = {},
-): WorldParams {
-  const shapes = opts.shapes ?? (opts.noTable ? [] : [tableTop(opts.tableHalfX ?? 100, opts.muS ?? 0, opts.muK ?? 0)]);
+export function box(opts: { id?: string; position?: Vec3; size?: number; mass?: number; material?: Material; fixed?: boolean } = {}): BodySpec {
+  const s = opts.size ?? 0.4;
   return {
-    gravity: G,
-    balls: [{
-      id: BALL, name: 'Ball 1', mass: opts.mass ?? 1, radius: R, restitution: opts.restitution ?? 0,
-      position: opts.position ?? vec3(0, TOP + R, 0), velocity: opts.velocity ?? vec3(),
-    }],
-    colliders: shapes.map(compileShape),
-    floor: { muS: 0, muK: 0, restitution: 1 },
+    id: opts.id ?? 'box-1', name: 'Box', kind: 'box', fixed: opts.fixed ?? false, ...still,
+    mass: opts.mass ?? 2, length: s, width: s, height: s,
+    position: opts.position ?? vec3(), material: opts.material ?? mat(0, 0),
   };
+}
+
+export function world(bodies: BodySpec[], opts: { floor?: Material; ropes?: RopeSpec[]; gravity?: number } = {}): WorldParams {
+  return { gravity: opts.gravity ?? G, bodies, ropes: opts.ropes ?? [], floor: opts.floor ?? mat(0, 0, 1) };
 }
 
 export const force = (magnitude: number, start: number, duration: number, azimuthDeg = 0, elevationDeg = 0, bodyId = BALL): AppliedForce => ({

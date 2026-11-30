@@ -22,6 +22,7 @@ export function createViewControls(container: HTMLElement, viewport: Viewport): 
       ['gravity', 'Gravity'],
       ['normal', 'Normal'],
       ['friction', 'Friction'],
+      ['tension', 'Tension'],
     ].map(([k, label]) => h('span', {}, h('i', { class: `swatch ${k}` }), label)),
   );
 

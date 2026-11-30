@@ -132,3 +132,18 @@ export function vectorField(o: VectorFieldOptions): VectorField {
   );
   return { row, set };
 }
+
+export interface SelectFieldOptions {
+  label: string;
+  value: string;
+  options: { value: string; label: string }[];
+  title?: string;
+  onChange: (v: string) => void;
+}
+
+/** Labelled drop-down. */
+export function selectField(o: SelectFieldOptions): { row: HTMLElement; select: HTMLSelectElement } {
+  const select = h('select', { title: o.title, onchange: () => o.onChange(select.value) },
+    ...o.options.map((x) => h('option', { value: x.value, text: x.label, selected: x.value === o.value })));
+  return { row: h('label', { class: 'field' }, h('span', { text: o.label }), select), select };
+}

@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import type { ForceBreakdown, SceneSettings, Vec3 } from '../core';
+import type { ForceBreakdown, Quat, SceneSettings, Vec3 } from '../core';
 import { FORCE_COLORS, cssVar } from '../theme';
 import { ArrowTooltip } from './arrowTooltip';
 import { AxisGizmo } from './axisGizmo';
@@ -7,7 +7,7 @@ import { CameraRig } from './camera';
 import { FORCE_SCALE, ForceArrow, type VectorLike } from './forceArrow';
 import { ForceHandle } from './forceHandle';
 import { followCamera } from './infiniteGrid';
-import { BallObject, ShapeObject } from './objects';
+import { BodyObject, RopeObject } from './objects';
 import { type Quality, detectQuality } from './quality';
 import { createRenderer } from './renderer';
 import { createScene } from './scene';
@@ -24,16 +24,17 @@ export class Viewport {
   private readonly renderer: THREE.WebGLRenderer;
   private readonly scene: THREE.Scene;
   private readonly floor: THREE.Mesh;
-  private readonly balls = new Map<string, BallObject>();
-  private readonly shapes = new Map<string, ShapeObject>();
-  private radii = new Map<string, number>();
+  private readonly bodies = new Map<string, BodyObject>();
+  private readonly ropes = new Map<string, RopeObject>();
   private focusId: string | null = null;
+  private readonly focusPoint = new THREE.Vector3();
   private forces: ForceBreakdown | null = null;
   private readonly arrows = {
     applied: new ForceArrow(FORCE_COLORS.applied),
     gravity: new ForceArrow(FORCE_COLORS.gravity),
     normal: new ForceArrow(FORCE_COLORS.normal),
     friction: new ForceArrow(FORCE_COLORS.friction),
+    tension: new ForceArrow(FORCE_COLORS.tension),
   };
   /** Preview arrow is exactly linear (no clamping) so its tip can be dragged. */
   private readonly preview = new ForceArrow(FORCE_COLORS.preview, FORCE_SCALE, Infinity, 0);
@@ -41,6 +42,8 @@ export class Viewport {
   private readonly gizmo: AxisGizmo;
   private readonly tooltip: ArrowTooltip;
   private readonly raycaster = new THREE.Raycaster();
+  private readonly tmpA = new THREE.Vector3();
+  private readonly tmpB = new THREE.Vector3();
 
   constructor(container: HTMLElement) {
     this.quality = detectQuality();
@@ -68,8 +71,8 @@ export class Viewport {
     this.scene.add(this.handle.object);
 
     this.selection = new SelectionTool(this.rig, this.renderer.domElement, this.scene, () => [
-      ...[...this.balls.values()].map((b) => b.mesh),
-      ...[...this.shapes.values()].map((s) => s.group),
+      ...[...this.bodies.values()].map((b) => b.group),
+      ...[...this.ropes.values()].map((r) => r.mesh),
       this.floor,
     ]);
 
@@ -80,6 +83,7 @@ export class Viewport {
       { arrow: this.arrows.gravity, label: () => 'Gravity', color: FORCE_COLORS.gravity },
       { arrow: this.arrows.normal, label: () => 'Normal force', color: FORCE_COLORS.normal },
       { arrow: this.arrows.friction, label: () => `Friction (${this.forces?.frictionKind ?? 'none'})`, color: FORCE_COLORS.friction },
+      { arrow: this.arrows.tension, label: () => 'Rope tension', color: FORCE_COLORS.tension },
       { arrow: this.preview, label: () => 'Preview: force to apply (drag the tip)', color: FORCE_COLORS.preview },
     ]);
     container.append(this.tooltip.element);
@@ -103,60 +107,61 @@ export class Viewport {
 
   /** Create, update and remove 3D objects to match the scene. */
   syncScene(scene: SceneSettings): void {
-    const dragging = this.selection.isDragging && this.selection.mode === 'scale' ? this.selection.draggingId : null;
-    const ballIds = new Set(scene.balls.map((b) => b.id));
-    for (const [id, b] of this.balls) {
-      if (!ballIds.has(id)) {
-        this.scene.remove(b.mesh);
+    const scaling = this.selection.isDragging && this.selection.mode === 'scale' ? this.selection.draggingId : null;
+    const bodyIds = new Set(scene.bodies.map((b) => b.id));
+    for (const [id, b] of this.bodies) {
+      if (!bodyIds.has(id)) {
+        this.scene.remove(b.group);
         b.dispose();
-        this.balls.delete(id);
+        this.bodies.delete(id);
       }
     }
-    this.radii = new Map(scene.balls.map((b) => [b.id, b.radius]));
-    for (const spec of scene.balls) {
-      let b = this.balls.get(spec.id);
+    for (const spec of scene.bodies) {
+      const b = this.bodies.get(spec.id);
       if (!b) {
-        b = new BallObject(spec);
-        b.mesh.position.set(spec.position.x, spec.position.y, spec.position.z);
-        this.balls.set(spec.id, b);
-        this.scene.add(b.mesh);
-      }
-      if (dragging !== spec.id) b.setRadius(spec.radius);
-    }
-    const shapeIds = new Set(scene.shapes.map((s) => s.id));
-    for (const [id, s] of this.shapes) {
-      if (!shapeIds.has(id)) {
-        this.scene.remove(s.group);
-        s.dispose();
-        this.shapes.delete(id);
-      }
-    }
-    for (const spec of scene.shapes) {
-      const s = this.shapes.get(spec.id);
-      if (!s) {
-        const created = new ShapeObject(spec);
-        this.shapes.set(spec.id, created);
+        const created = new BodyObject(spec);
+        this.bodies.set(spec.id, created);
         this.scene.add(created.group);
       } else {
-        s.set(spec, dragging === spec.id);
+        b.set(spec, scaling === spec.id);
+      }
+    }
+    const ropeIds = new Set(scene.ropes.map((r) => r.id));
+    for (const [id, r] of this.ropes) {
+      if (!ropeIds.has(id)) {
+        this.scene.remove(r.mesh);
+        r.dispose();
+        this.ropes.delete(id);
+      }
+    }
+    for (const spec of scene.ropes) {
+      const r = this.ropes.get(spec.id);
+      if (r) r.spec = spec;
+      else {
+        const created = new RopeObject(spec);
+        this.ropes.set(spec.id, created);
+        this.scene.add(created.mesh);
       }
     }
   }
 
-  setBallPosition(id: string, p: Vec3): void {
-    this.balls.get(id)?.mesh.position.set(p.x, p.y, p.z);
+  /** Pose of a body from the simulation (skipped while the user drags it with the gizmo). */
+  setBodyPose(id: string, origin: Vec3, q: Quat): void {
+    if (this.selection.draggingId === id && this.selection.mode !== 'translate') return;
+    this.bodies.get(id)?.setPose(origin, q);
   }
 
-  /** The ball that force arrows, the preview and "frame" refer to. */
-  setFocus(id: string): void {
+  /** The body that force arrows, the preview and "frame" refer to, and its centre of mass. */
+  setFocus(id: string | null, com?: Vec3): void {
     this.focusId = id;
+    if (com) this.focusPoint.set(com.x, com.y, com.z);
   }
 
   /** The 3D object for a selectable id (null if none). */
   objectFor(id: string | null): THREE.Object3D | null {
     if (!id) return null;
     if (id === 'floor') return this.floor;
-    return this.balls.get(id)?.mesh ?? this.shapes.get(id)?.group ?? null;
+    return this.bodies.get(id)?.group ?? this.ropes.get(id)?.mesh ?? null;
   }
 
   /** Select an object in the 3D view (highlight + gizmo). */
@@ -164,32 +169,29 @@ export class Viewport {
     this.selection.setSelected(id, this.objectFor(id), options);
   }
 
-  /** Show the focused ball's force arrows (null hides them). Contact forces start at the contact point. */
+  /** Show the focused body's force arrows (null hides them). Contact forces start at the contact point. */
   setForces(f: ForceBreakdown | null): void {
+    if (!this.focusId) f = null;
     this.forces = f;
-    const ball = this.focusId ? this.balls.get(this.focusId)?.mesh : undefined;
-    if (!ball) f = null;
-    const c = ball?.position ?? new THREE.Vector3();
-    const r = (this.focusId && this.radii.get(this.focusId)) || 0;
-    const n = f?.contacts[0]?.normal ?? { x: 0, y: 1, z: 0 };
-    const contact = { x: c.x - n.x * r, y: c.y - n.y * r, z: c.z - n.z * r };
+    const c = this.focusPoint;
+    const contact = f?.contactPoint ?? c;
     this.arrows.applied.set(c, f?.applied ?? null);
     this.arrows.gravity.set(c, f?.gravity ?? null);
-    this.arrows.normal.set(contact, f?.normal ?? null);
-    this.arrows.friction.set(contact, f?.friction ?? null);
+    this.arrows.normal.set(contact, f && f.contactPoint ? f.normal : null);
+    this.arrows.friction.set(contact, f && f.contactPoint ? f.friction : null);
+    this.arrows.tension.set(c, f?.tension ?? null);
   }
 
-  /** Preview of a force about to be applied to the focused ball, with a draggable tip. */
+  /** Preview of a force about to be applied to the focused body, with a draggable tip. */
   setPreview(force: Vec3 | null): void {
-    const ball = this.focusId ? this.balls.get(this.focusId)?.mesh : undefined;
-    const origin = ball?.position ?? new THREE.Vector3();
-    this.preview.set(origin, ball ? force : null);
-    this.handle.set(origin, ball ? force : null);
+    const f = this.focusId ? force : null;
+    this.preview.set(this.focusPoint, f);
+    this.handle.set(this.focusPoint, f);
   }
 
-  /** Frame the selected object (or the focused ball). */
+  /** Frame the selected object (or the focused body). */
   frameSelected(): void {
-    const obj = this.selection.selectedObject ?? (this.focusId ? this.balls.get(this.focusId)?.mesh : null);
+    const obj = this.selection.selectedObject ?? (this.focusId ? this.bodies.get(this.focusId)?.group : null);
     if (!obj || obj === this.floor) return;
     const box = new THREE.Box3().setFromObject(obj);
     const sphere = box.getBoundingSphere(new THREE.Sphere());
@@ -200,10 +202,10 @@ export class Viewport {
     this.rig.resetView();
   }
 
-  /** A point on top of whatever is under (x, z) — the floor or the highest shape. */
+  /** A point on top of whatever is under (x, z) — the floor or the highest object. */
   surfacePointBelow(x: number, z: number): Vec3 {
     this.raycaster.set(new THREE.Vector3(x, 100, z), new THREE.Vector3(0, -1, 0));
-    const hits = this.raycaster.intersectObjects([...this.shapes.values()].map((s) => s.group), true);
+    const hits = this.raycaster.intersectObjects([...this.bodies.values()].map((s) => s.group), true);
     return { x, y: hits[0]?.point.y ?? 0, z };
   }
 
@@ -214,12 +216,13 @@ export class Viewport {
   }
 
   render(dt: number): void {
-    if (this.focusId && this.rig.follow) {
-      const b = this.balls.get(this.focusId);
-      if (b) this.rig.track(b.mesh.position);
-    } else {
-      this.rig.track(new THREE.Vector3());
+    // Ropes follow the current poses of the bodies they connect.
+    for (const r of this.ropes.values()) {
+      const a = this.bodies.get(r.spec.a.body), b = this.bodies.get(r.spec.b.body);
+      if (a && b) r.update(a.toWorld(r.spec.a.anchor, this.tmpA), b.toWorld(r.spec.b.anchor, this.tmpB));
     }
+    if (this.focusId && this.rig.follow) this.rig.track(this.focusPoint.clone());
+    else this.rig.track(new THREE.Vector3());
     this.rig.update(dt);
     followCamera(this.floor, this.rig.camera);
     this.selection.update();

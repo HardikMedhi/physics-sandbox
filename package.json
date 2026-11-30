@@ -14,6 +14,7 @@
     "docs": "make -C docs publish"
   },
   "dependencies": {
+    "@dimforge/rapier3d-deterministic-compat": "^0.21.0",
     "three": "^0.187.0",
     "uplot": "^1.6.32"
   },

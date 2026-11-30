@@ -248,6 +248,59 @@ is ignored, so balls never set each other spinning or sliding sideways.
 Forces are applied to, and plots, the force arrows and the readout show, the \emph{focused} ball: the ball selected most
 recently (marked with a dot in the scene list). Every ball keeps its own recorded history.
 
+\section{Milestone 4: rigid bodies and ropes}
+
+\subsection{Everything is a rigid body}
+Every object now has mass, a shape and an orientation, and moves as a \emph{rigid body}. Its motion is described by
+the position $\vect{r}$ and velocity $\vect{v}$ of its centre of mass, and by its orientation and angular velocity
+$\vect{\omega}$~\cite{taylor2005,kleppner2014}:
+\begin{equation}
+  m\,\dot{\vect{v}} = \sum \vect{F},\qquad \frac{\dd}{\dd t}\bigl(\mathsf{I}\vect{\omega}\bigr) = \sum \vect{\tau} = \sum (\vect{r}_i - \vect{r}_\text{cm})\times\vect{F}_i .
+\end{equation}
+The moment of inertia tensor $\mathsf{I}$ follows from the shape and the mass (assumed uniformly distributed), for
+example $\tfrac25 m r^2$ for a solid ball. Forces that do not act through the centre of mass, such as friction at a
+contact point, make objects spin and tip over. Any object can be marked \emph{fixed in place}: it then never moves and
+behaves like the old static scenery. Tables, inclines and stands are fixed by default. User-applied forces act at the
+centre of mass of any free object.
+
+\subsection{Rolling}
+Balls now roll. For a ball rolling without slipping, the contact point is momentarily at rest ($v = \omega r$), friction is
+\emph{static} and does no work, and a force or a slope accelerates the ball less than a sliding one:
+\begin{equation}
+  a = \frac{g\sin\theta}{1 + I/(mr^2)} = \tfrac{5}{7}\,g\sin\theta \quad\text{on an incline},\qquad
+  a = \tfrac{5}{7}\,\frac{F}{m}\quad\text{for a push } F \text{ through the centre}.
+\end{equation}
+A ball thrown along the floor without spin first \emph{skids}: kinetic friction slows it down and spins it up until
+$v = \omega r$. From then on it rolls, at $v = \tfrac57 v_0$ (angular momentum about the contact point is
+conserved)~\cite{kleppner2014}. All three results are automated tests.
+
+\subsection{Friction and bounciness between two objects}
+Every object has its own $\mu_s$, $\mu_k$ and $e$. Where two objects touch, the friction coefficients are
+\emph{averaged} and the restitutions \emph{multiplied}. Floors and tables default to $e = 1$, so the ball's value
+usually decides how it bounces.
+
+\subsection{Ropes and pendulums}
+A rope joins two objects at chosen attachment points. It is massless and inextensible: it can go slack, but the
+distance between its ends can never exceed its length $L$, and it can only \emph{pull}. A stand (base, rod and arm
+with a hook) provides a fixed point to hang things from. A ball on a rope from the hook is a pendulum, with period
+\begin{equation}
+  T = 2\pi\sqrt{L/g}\quad\text{for small swings}
+\end{equation}
+(tested to 2\,\%). The rope tension is $T_\text{rope} = mg$ for a ball hanging at rest, and
+$T_\text{rope} = mg\cos\phi + mv^2/L$ while it swings through angle $\phi$~\cite{halliday2013}. The tension is drawn as an
+arrow and shown in the readout.
+
+\subsection{Energy}
+The energy plot now splits kinetic energy into translational $\tfrac12 mv^2$ and rotational
+$\tfrac12\vect{\omega}^\mathsf{T}\mathsf{I}\vect{\omega}$. Potential energy is now measured from the floor:
+$\text{PE} = mg\,y_\text{cm}$, with $y_\text{cm}$ the height of the centre of mass. (Previously it was zero for a ball resting
+on the floor. The choice of zero does not affect any difference in PE.)
+
+\subsection{Model limits}
+Objects are perfectly rigid, contacts have no rolling resistance, and ropes have no mass, stretch or air drag. The
+contact solver allows tiny overlaps (fractions of a millimetre), which is why measured results agree with the formulas
+to within a few per cent rather than exactly.
+
 \section*{Changelog}
 \begin{itemize}
   \item \textbf{Milestone 1} --- particle on a table: gravity, timed applied forces, normal force,
@@ -260,6 +313,8 @@ recently (marked with a dot in the scene list). Every ball keeps its own recorde
   \item \textbf{Milestone 3} --- multiple balls with ball--ball collisions; static cuboids, cylinders, cones, inclines and
         tables; contact with tilted and curved surfaces; table no longer carries the ball.
   \item \textbf{Milestone 3.1} --- editing aids only (undo/redo, snapping, slower dragging); the physical model is unchanged.
+  \item \textbf{Milestone 4} --- every object is a rigid body (rotation, rolling, tipping, stacking, collisions between
+        any shapes); fixed-in-place option; stand and ropes; rotational energy; PE measured from the floor.
 \end{itemize}
 
 \printbibliography

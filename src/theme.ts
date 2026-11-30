@@ -8,6 +8,7 @@ export const AXIS_COLORS = {
 /** Kinetic energy is orange (motion), potential energy purple (like gravity). */
 export const ENERGY_COLORS = {
   ke: '#f08c00',
+  kr: '#ffd43b',
   pe: '#8e4ec6',
 } as const;
 
@@ -17,6 +18,7 @@ export const FORCE_COLORS = {
   gravity: '#8e4ec6',
   normal: '#12a594',
   friction: '#e5484d',
+  tension: '#3dd6d0',
 } as const;
 
 /** Read a CSS custom property from :root (falls back if unavailable). */
